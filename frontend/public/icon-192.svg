@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" fill="none">
+  <defs>
+    <linearGradient id="salampos-grad-192" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0D9488"/>
+      <stop offset="100%" stop-color="#0F766E"/>
+    </linearGradient>
+  </defs>
+  <rect width="192" height="192" rx="48" fill="url(#salampos-grad-192)"/>
+  <path d="M72 75C72 66.716 78.716 60 87 60H110C116.627 60 122 65.373 122 72C122 78.627 116.627 84 110 84H84C77.373 84 72 89.373 72 96C72 102.627 77.373 108 84 108H107C115.284 108 122 114.716 122 123C122 131.284 115.284 138 107 138H80C75.582 138 72 134.418 72 130V75Z" fill="white"/>
+  <circle cx="125" cy="56" r="7" fill="#FBBF24"/>
+</svg>

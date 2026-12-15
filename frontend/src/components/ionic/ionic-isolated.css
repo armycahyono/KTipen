@@ -1,0 +1,684 @@
+/* ============================================================================
+ * ISOLATED IONIC CSS FOR SALAMPOS MOBILE & TABLET (< 1024px)
+ * Hanya dimuat secara lazy ketika IonicShell dirender, dan tidak mengimpor
+ * normalize.css / structure.css / typography.css agar Web Desktop >= 1024px
+ * tetap 100% utuh.
+ * Mengadopsi bahasa desain Cupertino Pro (siap.test/mobile) dengan identitas
+ * warna resmi SalamPOS Teal (#0D9488 / #115E59).
+ * ============================================================================ */
+@import '@ionic/react/css/core.css';
+
+:root,
+html.md,
+html.ios {
+  --ion-default-font: var(--sp-font-sans, 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
+  --ion-font-family: var(--sp-font-sans, 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
+
+  /* Palet Resmi SalamPOS (Teal Identity) */
+  --ion-color-primary: #0d9488;
+  --ion-color-primary-rgb: 13, 148, 136;
+  --ion-color-primary-contrast: #ffffff;
+  --ion-color-primary-contrast-rgb: 255, 255, 255;
+  --ion-color-primary-shade: #0f766e;
+  --ion-color-primary-tint: #14b8a6;
+
+  --ion-color-secondary: #115e59;
+  --ion-color-secondary-rgb: 17, 94, 89;
+  --ion-color-secondary-contrast: #ffffff;
+  --ion-color-secondary-contrast-rgb: 255, 255, 255;
+  --ion-color-secondary-shade: #0f4f4b;
+  --ion-color-secondary-tint: #1f7670;
+
+  --ion-background-color: #f1f5f9;
+  --ion-text-color: #0f172a;
+}
+
+.salampos-ionic-root {
+  position: relative;
+  flex: 1 1 0%;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+
+  /* Spacing Baseline Tokens */
+  --sp-space-1: 4px;
+  --sp-space-2: 6px;
+  --sp-space-3: 8px;
+  --sp-space-4: 12px;
+  --sp-space-5: 16px;
+
+  /* Central Design Tokens (Default = Standard Density) */
+  --font-page-title: 16px;
+  --font-section-title: 13px;
+  --font-body: 12px;
+  --font-secondary: 11px;
+  --font-label: 12px;
+  --font-input: 13px;
+  --font-button: 12px;
+  --font-metric: 18px;
+  --font-badge: 10px;
+
+  --space-page: var(--sp-space-4);
+  --space-section: var(--sp-space-4);
+  --space-card: var(--sp-space-4);
+  --space-item: var(--sp-space-3);
+  --space-inline: var(--sp-space-3);
+
+  --size-icon-sm: 16px;
+  --size-icon-md: 18px;
+  --size-icon-lg: 20px;
+  --size-button-sm: 32px;
+  --size-button-md: 40px;
+  --size-input: 38px;
+  --size-list-item: 54px;
+  --size-table-row: 38px;
+  --size-badge: 20px;
+
+  --radius-card: 12px;
+  --radius-control: 9px;
+  --radius-pill: 9999px;
+}
+
+/* ============================================================================
+ * DENSITY CATEGORIES (Compact / Standard / Comfortable)
+ * ============================================================================ */
+.salampos-ionic-root .density-compact {
+  --font-page-title: 15px;
+  --font-section-title: 13px;
+  --font-body: 12px;
+  --font-secondary: 11px;
+  --font-label: 12px;
+  --font-input: 13px;
+  --font-button: 12px;
+  --font-metric: 17px;
+  --font-badge: 10px;
+
+  --space-page: var(--sp-space-3);
+  --space-section: var(--sp-space-3);
+  --space-card: 10px;
+  --space-item: var(--sp-space-2);
+  --space-inline: var(--sp-space-2);
+
+  --size-icon-sm: 16px;
+  --size-icon-md: 18px;
+  --size-icon-lg: 20px;
+  --size-button-sm: 32px;
+  --size-button-md: 40px;
+  --size-input: 36px;
+  --size-list-item: 52px;
+  --size-table-row: 38px;
+  --size-badge: 20px;
+
+  --radius-card: 10px;
+  --radius-control: 8px;
+  --radius-pill: 9999px;
+}
+
+.salampos-ionic-root .density-standard {
+  --font-page-title: 16px;
+  --font-section-title: 13px;
+  --font-body: 12px;
+  --font-secondary: 11px;
+  --font-label: 12px;
+  --font-input: 13px;
+  --font-button: 12px;
+  --font-metric: 18px;
+  --font-badge: 10px;
+
+  --space-page: var(--sp-space-4);
+  --space-section: var(--sp-space-4);
+  --space-card: var(--sp-space-4);
+  --space-item: var(--sp-space-3);
+  --space-inline: var(--sp-space-3);
+
+  --size-icon-sm: 16px;
+  --size-icon-md: 18px;
+  --size-icon-lg: 20px;
+  --size-button-sm: 32px;
+  --size-button-md: 40px;
+  --size-input: 38px;
+  --size-list-item: 54px;
+  --size-table-row: 38px;
+  --size-badge: 20px;
+
+  --radius-card: 12px;
+  --radius-control: 9px;
+  --radius-pill: 9999px;
+}
+
+.salampos-ionic-root .density-comfortable {
+  --font-page-title: 17px;
+  --font-section-title: 14px;
+  --font-body: 13px;
+  --font-secondary: 11px;
+  --font-label: 12px;
+  --font-input: 14px;
+  --font-button: 13px;
+  --font-metric: 19px;
+  --font-badge: 11px;
+
+  --space-page: var(--sp-space-5);
+  --space-section: var(--sp-space-4);
+  --space-card: 14px;
+  --space-item: 10px;
+  --space-inline: var(--sp-space-3);
+
+  --size-icon-sm: 16px;
+  --size-icon-md: 18px;
+  --size-icon-lg: 20px;
+  --size-button-sm: 34px;
+  --size-button-md: 42px;
+  --size-input: 40px;
+  --size-list-item: 56px;
+  --size-table-row: 40px;
+  --size-badge: 22px;
+
+  --radius-card: 14px;
+  --radius-control: 10px;
+  --radius-pill: 9999px;
+}
+
+/* Token-backed Typography & Surface Primitives */
+.salampos-ionic-root .sp-page-title {
+  font-size: var(--font-page-title);
+  font-weight: 600;
+  color: #0f172a;
+  line-height: 1.25;
+}
+
+.salampos-ionic-root .sp-section-title {
+  font-size: var(--font-section-title);
+  font-weight: 500;
+  color: #0f172a;
+  line-height: 1.3;
+}
+
+.salampos-ionic-root .sp-body {
+  font-size: var(--font-body);
+  font-weight: 400;
+  color: #1e293b;
+  line-height: 1.4;
+}
+
+.salampos-ionic-root .sp-secondary {
+  font-size: var(--font-secondary);
+  font-weight: 400;
+  color: #64748b;
+  line-height: 1.35;
+}
+
+.salampos-ionic-root .sp-label {
+  font-size: var(--font-label);
+  font-weight: 500;
+  color: #334155;
+  line-height: 1.35;
+}
+
+.salampos-ionic-root .sp-metric {
+  font-size: var(--font-metric);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.salampos-ionic-root .sp-badge {
+  min-height: var(--size-badge);
+  font-size: var(--font-badge);
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-pill);
+}
+
+.salampos-ionic-root .sp-page-container {
+  padding: var(--space-page);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-section);
+}
+
+@media (max-width: 767px) {
+  .salampos-ionic-root .sp-page-container {
+    padding-bottom: calc(6.75rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+.salampos-ionic-root .sp-sticky-bar {
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid #e2e8f0;
+  padding: var(--space-item) var(--space-page);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-item);
+}
+
+.salampos-ionic-root .sp-card {
+  background: #ffffff;
+  border-radius: var(--radius-card);
+  border: 1px solid #e2e8f0;
+  padding: var(--space-card);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.salampos-ionic-root .sp-list-row {
+  min-height: var(--size-list-item);
+  padding: var(--space-item) var(--space-card);
+}
+
+.salampos-ionic-root .sp-control {
+  min-height: var(--size-input);
+  border-radius: var(--radius-control);
+  font-size: var(--font-input);
+  font-weight: 400;
+}
+
+.salampos-ionic-root .sp-btn-sm {
+  min-height: var(--size-button-sm);
+  border-radius: var(--radius-control);
+  font-size: var(--font-button);
+  font-weight: 500;
+}
+
+.salampos-ionic-root .sp-btn-md {
+  min-height: var(--size-button-md);
+  border-radius: var(--radius-control);
+  font-size: var(--font-button);
+  font-weight: 500;
+}
+
+.salampos-ionic-root ion-app {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  flex: 1 1 0%;
+  min-height: 0;
+  background: #f1f5f9;
+  font-family: var(--ion-font-family);
+}
+
+/* Header ciri khas SalamPOS (Teal Gradient #115E59 -> #0F766E) */
+.salampos-ionic-root ion-header.salampos-glass-header {
+  background: linear-gradient(135deg, #115e59 0%, #0f766e 100%);
+  border-bottom: 1px solid rgba(20, 184, 166, 0.25);
+  box-shadow: 0 4px 16px -4px rgba(17, 94, 89, 0.28);
+}
+
+.salampos-ionic-root ion-toolbar.salampos-toolbar {
+  --background: transparent;
+  --color: #ffffff;
+  --min-height: 50px;
+  --padding-start: 8px;
+  --padding-end: 8px;
+  --border-width: 0;
+}
+
+.salampos-ionic-root ion-toolbar.salampos-toolbar ion-menu-button,
+.salampos-ionic-root ion-toolbar.salampos-toolbar ion-button {
+  --color: #ffffff;
+}
+
+.salampos-ionic-root ion-toolbar.salampos-toolbar ion-buttons[slot='start'] {
+  margin-inline-end: 0 !important;
+}
+
+.salampos-ionic-root ion-toolbar.salampos-toolbar ion-menu-button {
+  width: 36px;
+  min-width: 36px;
+}
+
+.salampos-ionic-root ion-toolbar.salampos-toolbar ion-title {
+  padding-inline-start: 2px !important;
+  padding-inline-end: 4px !important;
+  font-size: 14px !important;
+}
+
+.salampos-ionic-root ion-button {
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+}
+
+/* Header terang khusus untuk Bottom Sheet Modal */
+.salampos-ionic-root ion-modal ion-header.salampos-sheet-header {
+  background: #ffffff;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.salampos-ionic-root ion-modal ion-toolbar.salampos-sheet-toolbar {
+  --background: #ffffff;
+  --color: #0f172a;
+  --min-height: 44px;
+  --border-width: 0;
+}
+
+.salampos-ionic-root ion-modal ion-toolbar.salampos-sheet-toolbar ion-title {
+  font-size: 13px !important;
+  padding-inline-start: 12px !important;
+  padding-inline-end: 4px !important;
+}
+
+.salampos-ionic-root ion-modal ion-toolbar.salampos-sheet-toolbar ion-button {
+  --color: #0d9488;
+  --padding-start: 8px;
+  --padding-end: 8px;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  min-height: 34px;
+}
+
+/* Floating Glass Capsule Bottom Nav ala siap.test/mobile */
+.salampos-capsule-nav {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(24px) saturate(190%);
+  -webkit-backdrop-filter: blur(24px) saturate(190%);
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  border-radius: 26px;
+  box-shadow: 0 12px 32px -8px rgba(15, 23, 42, 0.16), 0 2px 8px -2px rgba(15, 23, 42, 0.06);
+}
+
+/* Native-like Compact Card (token-driven radius & subtle elevation) */
+.salampos-card-elevated {
+  background: #ffffff;
+  border-radius: var(--radius-card);
+  border: 1px solid rgba(226, 232, 240, 0.85);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 2px 8px -2px rgba(15, 23, 42, 0.04);
+}
+
+/* Soft Pill Searchbar (Token-driven sizing) */
+.salampos-ionic-root ion-searchbar {
+  --background: #f1f5f9;
+  --border-radius: var(--radius-control);
+  --box-shadow: none;
+  --color: #0f172a;
+  --placeholder-color: #64748b;
+  --icon-color: #0d9488;
+  padding: 0 !important;
+  min-height: var(--size-input);
+  height: var(--size-input);
+}
+
+.salampos-ionic-root ion-searchbar .searchbar-input-container {
+  height: var(--size-input) !important;
+}
+
+.salampos-ionic-root ion-searchbar .searchbar-input {
+  height: var(--size-input) !important;
+  padding-inline-start: 32px !important;
+  padding-inline-end: 28px !important;
+  font-size: var(--font-body) !important;
+  line-height: 1.3 !important;
+  box-shadow: none !important;
+}
+
+.salampos-ionic-root ion-searchbar.salampos-pos-mobile-searchbar {
+  min-height: var(--size-input);
+  height: var(--size-input);
+}
+
+.salampos-ionic-root ion-searchbar.salampos-pos-mobile-searchbar .searchbar-input-container {
+  height: var(--size-input) !important;
+}
+
+.salampos-ionic-root ion-searchbar.salampos-pos-mobile-searchbar .searchbar-input {
+  height: var(--size-input) !important;
+  font-size: var(--font-body) !important;
+}
+
+.salampos-ionic-root ion-searchbar.salampos-pos-mobile-searchbar .searchbar-search-icon {
+  top: 10px !important;
+  width: var(--size-icon-sm) !important;
+  height: var(--size-icon-sm) !important;
+}
+
+.salampos-ionic-root ion-searchbar .searchbar-search-icon {
+  inset-inline-start: 10px !important;
+  top: 11px !important;
+  width: 16px !important;
+  height: 16px !important;
+}
+
+.salampos-ionic-root ion-searchbar .searchbar-clear-button {
+  inset-inline-end: 2px !important;
+  width: 28px !important;
+}
+
+.salampos-ionic-root ion-searchbar input[type='search']::-webkit-search-cancel-button,
+.salampos-ionic-root ion-searchbar input[type='search']::-webkit-search-decoration {
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  display: none !important;
+}
+
+/* Standar Dropdown & Input Form Mobile (12px) */
+.salampos-ionic-root select,
+.salampos-ionic-root select option,
+.salampos-ionic-root ion-modal input:not([type='checkbox']):not([type='radio']):not([type='file']) {
+  font-size: 12px !important;
+}
+
+/* Chip Aksi Cepat Ringkas */
+.salampos-ionic-root ion-chip {
+  font-size: var(--font-button) !important;
+  min-height: 28px;
+  height: 28px;
+  padding-inline: 8px;
+  border-radius: var(--radius-control);
+}
+
+/* Pill Segment Control — Model A (Solid Teal Segmented Pill) */
+.salampos-ionic-root ion-segment {
+  --background: #f1f5f9;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  border-radius: var(--radius-control);
+  padding: 2px;
+}
+
+.salampos-ionic-root ion-segment-button {
+  --border-radius: calc(var(--radius-control) - 2px);
+  --indicator-color: #0d9488;
+  --indicator-box-shadow: 0 1px 2px rgba(13, 148, 136, 0.25);
+  --color: #475569;
+  --color-checked: #ffffff;
+  --padding-start: 10px;
+  --padding-end: 10px;
+  min-width: auto;
+  min-height: 32px;
+  font-size: var(--font-button) !important;
+  font-weight: 600;
+  letter-spacing: 0.02em !important;
+}
+
+.salampos-ionic-root ion-segment::-webkit-scrollbar {
+  display: none;
+}
+
+/* Split Pane & Sidebar Menu (Selaras dengan BusinessSidebar Web #115E59) */
+.salampos-ionic-root ion-split-pane.salampos-split-pane {
+  --side-width: 220px;
+  --side-min-width: 208px;
+  --side-max-width: 232px;
+  --border: 1px solid #0f4f4b;
+}
+
+.salampos-ionic-root ion-menu.salampos-sidebar-menu {
+  --width: 224px;
+  --max-width: 240px;
+  --background: #115e59;
+}
+
+.salampos-ionic-root ion-menu.salampos-sidebar-menu::part(container) {
+  background: #115e59;
+  color: #ffffff;
+}
+
+.salampos-ionic-root ion-header.salampos-sidebar-header {
+  background: #115e59;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: none;
+}
+
+.salampos-ionic-root ion-toolbar.salampos-sidebar-toolbar {
+  --background: #115e59;
+  --color: #ffffff;
+  --min-height: 50px;
+  --border-width: 0;
+}
+
+.salampos-ionic-root ion-content.salampos-sidebar-content {
+  --background: #115e59;
+  --color: #ffffff;
+}
+
+.salampos-ionic-root ion-content::part(scroll),
+.salampos-ionic-root ion-content.salampos-sidebar-content::part(scroll) {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.salampos-ionic-root ion-content::part(scroll)::-webkit-scrollbar,
+.salampos-ionic-root ion-content.salampos-sidebar-content::part(scroll)::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+  background: transparent;
+}
+
+.salampos-ionic-root ion-footer.salampos-sidebar-footer {
+  background: #115e59;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.salampos-ionic-root ion-toolbar.salampos-sidebar-footer-toolbar {
+  --background: #115e59;
+  --color: #ffffff;
+  --min-height: 48px;
+  --border-width: 0;
+}
+
+.salampos-ionic-main-slot {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #f1f5f9;
+}
+
+/* Bottom Sheet Modals (rounded-t-3xl + backdrop blur) */
+ion-modal.salampos-cart-sheet-modal,
+ion-modal.salampos-sheet-modal {
+  --height: 86dvh;
+  --max-height: 86dvh;
+  --width: 100%;
+  --border-radius: 24px 24px 0 0;
+  --backdrop-opacity: 0.45;
+  align-items: flex-end;
+}
+
+ion-modal.salampos-cart-sheet-modal {
+  z-index: 40 !important;
+}
+
+ion-modal.salampos-cart-sheet-modal::part(content),
+ion-modal.salampos-sheet-modal::part(content),
+.salampos-ionic-root ion-modal::part(content) {
+  border-radius: 24px 24px 0 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Pastikan scroll isi modal dengan breakpoints tidak terpotong di bawah */
+.salampos-ionic-root ion-modal ion-content::part(scroll) {
+  padding-bottom: calc(3.5rem + env(safe-area-inset-bottom, 0px));
+}
+
+.salampos-ionic-root .scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.salampos-ionic-root .scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+/* Tablet CartSidebar: cegah overlap antara "{totalItems} item" dan tombol Diskon/Tahan */
+.salampos-ionic-root aside .flex.items-center.justify-between.pt-2 {
+  flex-wrap: wrap;
+}
+
+/* Gunakan custom drag handle di header sheet agar tidak muncul handle ganda */
+.salampos-ionic-root ion-modal::part(handle) {
+  display: none;
+}
+
+/* Compact IonItem defaults inside SalamPOS Ionic sheets & lists */
+.salampos-ionic-root ion-list {
+  --ion-item-background: transparent;
+}
+
+.salampos-ionic-root ion-item {
+  --min-height: var(--size-list-item);
+  --padding-start: var(--space-card);
+  --inner-padding-end: var(--space-card);
+  font-size: var(--font-body);
+}
+
+/* Fallback Desktop Screens wrapped inside IonicShell (< 1024px) */
+.salampos-ionic-fallback-wrap {
+  flex: 1 1 0%;
+  min-height: 0;
+  width: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  background: #f1f5f9;
+  padding-bottom: calc(5.25rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 768px) {
+  .salampos-ionic-fallback-wrap {
+    padding-bottom: 1.5rem;
+  }
+}
+
+.salampos-ionic-fallback-wrap .card,
+.salampos-ionic-fallback-wrap .rounded-2xl {
+  border-radius: var(--radius-card) !important;
+}
+
+.salampos-ionic-fallback-wrap .input,
+.salampos-ionic-fallback-wrap input:not([type='checkbox']):not([type='radio']):not([type='file']),
+.salampos-ionic-fallback-wrap select {
+  min-height: var(--size-input);
+  font-size: var(--font-body);
+}
+
+.salampos-ionic-fallback-wrap h1 {
+  font-size: var(--font-page-title);
+}
+
+.salampos-ionic-fallback-wrap h2,
+.salampos-ionic-fallback-wrap h3 {
+  font-size: var(--font-section-title);
+}
+
+/* Penyesuaian Modal Shared (Customer, Diskon, Pembayaran, Held) khusus layar HP < 768px */
+@media (max-width: 767px) {
+  .salampos-ionic-root .fixed.inset-0.z-50 select,
+  .salampos-ionic-root .fixed.inset-0.z-50 input:not([type='checkbox']):not([type='radio']) {
+    font-size: 12px !important;
+    min-height: 36px;
+  }
+
+  .salampos-ionic-root .fixed.inset-0.z-50 h3,
+  .salampos-ionic-root .fixed.inset-0.z-50 h2 {
+    font-size: 14px !important;
+  }
+}

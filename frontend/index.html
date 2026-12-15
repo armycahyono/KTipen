@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0F766E" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="KTipen" />
+    <script>
+      (function () {
+        try {
+          var isStandalone =
+            (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+            window.navigator.standalone === true ||
+            !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) ||
+            /[?&]mode=pwa(?:&|$)/.test(window.location.search);
+          var root = document.documentElement;
+          if (isStandalone) {
+            root.classList.add('ktipen-pwa-root');
+            root.setAttribute('data-app-mode', 'pwa');
+          } else {
+            root.setAttribute('data-app-mode', 'web');
+            var p1 = document.createElement('link');
+            p1.rel = 'preconnect';
+            p1.href = 'https://fonts.googleapis.com';
+            var p2 = document.createElement('link');
+            p2.rel = 'preconnect';
+            p2.href = 'https://fonts.gstatic.com';
+            p2.crossOrigin = 'anonymous';
+            var gf = document.createElement('link');
+            gf.rel = 'stylesheet';
+            gf.href = 'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap';
+            document.head.appendChild(p1);
+            document.head.appendChild(p2);
+            document.head.appendChild(gf);
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <title>KTipen — Kasir Titik Penjualan</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

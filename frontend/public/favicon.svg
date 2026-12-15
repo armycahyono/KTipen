@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="salampos-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0D9488"/>
+      <stop offset="100%" stop-color="#0F766E"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="128" fill="url(#salampos-grad)"/>
+  <!-- Cashier Register / S Icon -->
+  <path d="M140 180C140 146.863 166.863 120 200 120H312C345.137 120 372 146.863 372 180V332C372 365.137 345.137 392 312 392H200C166.863 392 140 365.137 140 332V180Z" fill="white" fill-opacity="0.15"/>
+  <path d="M190 200C190 177.909 207.909 160 230 160H290C307.673 160 322 174.327 322 192C322 209.673 307.673 224 290 224H222C204.327 224 190 238.327 190 256C190 273.673 204.327 288 222 288H282C304.091 288 322 305.909 322 328C322 350.091 304.091 368 282 368H210C198.954 368 190 359.046 190 348V200Z" fill="white"/>
+  <circle cx="330" cy="150" r="18" fill="#FBBF24"/>
+</svg>

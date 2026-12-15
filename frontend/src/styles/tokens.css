@@ -1,0 +1,114 @@
+/**
+ * SalamPOS Design System Tokens
+ * Standar Kontras WCAG 2.2 AA & Ergonomi POS Touchscreen
+ */
+
+:root {
+  color-scheme: light;
+
+  /* Surfaces & Canvas */
+  --canvas: #f8fafc;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-overlay: rgba(15, 23, 42, 0.6);
+
+  /* Typography Colors (Semua Lulus WCAG AA >= 4.5:1 terhadap putih) */
+  --ink: #0f172a;           /* Kontras 16:1 */
+  --ink-muted: #475569;     /* Kontras 7.1:1 */
+  --ink-subtle: #64748b;    /* Kontras 4.8:1 */
+  --line: #e2e8f0;          /* Border non-teks */
+  --line-strong: #cbd5e1;
+
+  /* Brand & Primary Action (Teal-600 & Teal-700) */
+  --primary: #0D9488;
+  --primary-hover: #0F766E;
+  --primary-active: #042f2e;
+  --primary-soft: #ccfbf1;
+  --primary-soft-ink: #115e59;
+
+  /* Responsive layout */
+  @media (min-width: 768px) {
+    .sidebar { width: 250px; }
+    .bottom-nav { display: none; }
+  }
+  @media (max-width: 767px) {
+    .sidebar { width: 72px; }
+    .bottom-nav { display: flex; justify-content: space-around; padding: 0.5rem 0; background-color: var(--canvas); }
+    .bottom-nav .nav-item { flex: 1; text-align: center; }
+  }
+
+  /* Semantic Feedback Tokens */
+  --success: #047857;
+  --success-hover: #065f46;
+  --success-soft: #ecfdf5;
+  --success-soft-ink: #065f46;
+
+  --warning: #b45309;
+  --warning-hover: #92400e;
+  --warning-soft: #fffbeb;
+  --warning-soft-ink: #78350f;
+
+  --danger: #b91c1c;
+  --danger-hover: #991b1b;
+  --danger-soft: #fef2f2;
+  --danger-soft-ink: #7f1d1d;
+
+  --info: #1d4ed8;
+  --info-hover: #1e40af;
+  --info-soft: #eff6ff;
+  --info-soft-ink: #1e3a8a;
+
+  /* Focus Indicator Ring */
+  --focus: #0f766e;
+  --focus-offset: 2px;
+
+  /* Spacing Scale (4px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* Radius Scale */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-full: 9999px;
+
+  /* Elevation Shadows */
+  --shadow-1: 0 1px 2px rgb(15 23 42 / 0.05);
+  --shadow-2: 0 4px 12px rgb(15 23 42 / 0.08);
+  --shadow-3: 0 12px 32px rgb(15 23 42 / 0.12);
+
+  /* Layering Z-Index */
+  --z-dropdown: 10;
+  --z-sticky: 20;
+  --z-backdrop: 40;
+  --z-modal: 50;
+  --z-toast: 60;
+  --z-tooltip: 70;
+}
+
+.dark {
+  color-scheme: dark;
+
+  --canvas: #090d16;
+  --surface: #0f172a;
+  --surface-raised: #1e293b;
+  --surface-overlay: rgba(0, 0, 0, 0.8);
+
+  --ink: #f8fafc;
+  --ink-muted: #cbd5e1;
+  --ink-subtle: #94a3b8;
+  --line: #1e293b;
+  --line-strong: #334155;
+
+  --primary: #14b8a6;
+  --primary-hover: #2dd4bf;
+  --primary-active: #5eead4;
+  --primary-soft: rgba(20, 184, 166, 0.15);
+  --primary-soft-ink: #5eead4;
+}

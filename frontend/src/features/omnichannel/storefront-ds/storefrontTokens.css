@@ -1,0 +1,91 @@
+/**
+ * SalamPOS Storefront Design System Tokens (Tahap 1)
+ * Scoped under `.sf-root` so POS and Platform Console styles are never affected.
+ */
+.sf-root {
+  /* Brand Colors (overridden dynamically by tenant customization via inline style) */
+  --sf-primary: #0D9488;
+  --sf-primary-hover: #0F766E;
+  --sf-primary-deep: #115E59;
+  --sf-primary-soft: #CCFBF1;
+  --sf-on-primary: #FFFFFF;
+  --sf-secondary: #0F766E;
+
+  /* Surface & Background Colors */
+  --sf-bg: #F8FAFC;
+  --sf-surface: #FFFFFF;
+  --sf-surface-muted: #F1F5F9;
+
+  /* Border Colors */
+  --sf-border: #E2E8F0;
+  --sf-border-strong: #CBD5E1;
+
+  /* Text Colors */
+  --sf-text-primary: #0F172A;
+  --sf-text-secondary: #475569;
+  --sf-text-muted: #64748B;
+
+  /* Semantic Status Colors */
+  --sf-success: #047857;
+  --sf-success-soft: #ECFDF5;
+  --sf-warning: #B45309;
+  --sf-warning-soft: #FFFBEB;
+  --sf-danger: #B91C1C;
+  --sf-danger-soft: #FEF2F2;
+
+  /* Typography */
+  --sf-font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+
+  /* Spacing Scale */
+  --sf-space-1: 0.25rem;
+  --sf-space-2: 0.5rem;
+  --sf-space-3: 0.75rem;
+  --sf-space-4: 1rem;
+  --sf-space-5: 1.25rem;
+  --sf-space-6: 1.5rem;
+  --sf-space-8: 2rem;
+
+  /* Radius Scale */
+  --sf-radius-sm: 0.5rem;
+  --sf-radius-md: 0.75rem;
+  --sf-radius-lg: 1rem;
+  --sf-radius-xl: 1.5rem;
+  --sf-radius-full: 9999px;
+
+  /* Shadows */
+  --sf-shadow-xs: 0 1px 2px 0 rgba(15, 23, 42, 0.05);
+  --sf-shadow-card: 0 1px 3px 0 rgba(15, 23, 42, 0.06), 0 1px 2px 0 rgba(15, 23, 42, 0.04);
+  --sf-shadow-card-hover: 0 8px 20px -4px rgba(15, 23, 42, 0.1), 0 2px 6px -2px rgba(15, 23, 42, 0.05);
+  --sf-shadow-drawer: 0 20px 25px -5px rgba(15, 23, 42, 0.14);
+
+  /* Container Widths & Breakpoints (reference tokens) */
+  --sf-container-max: 72rem; /* 1152px / max-w-6xl */
+  --sf-bp-sm: 640px;
+  --sf-bp-md: 768px;
+  --sf-bp-lg: 1024px;
+  --sf-bp-xl: 1280px;
+
+  /* Z-index Scale */
+  --sf-z-sticky: 30;
+  --sf-z-backdrop: 40;
+  --sf-z-drawer: 50;
+  --sf-z-toast: 60;
+
+  /* Control Sizes (Touch-friendly mobile targets) */
+  --sf-btn-sm-h: 2.25rem;  /* 36px */
+  --sf-btn-md-h: 2.75rem;  /* 44px */
+  --sf-btn-lg-h: 3rem;     /* 48px */
+  --sf-input-md-h: 2.75rem; /* 44px */
+
+  overflow-x: hidden;
+  color: var(--sf-text-primary);
+}
+
+/* Hide scrollbars cleanly for horizontal category rails */
+.sf-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.sf-no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
