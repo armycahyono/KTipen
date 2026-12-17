@@ -52,7 +52,7 @@ export const IonicPosCashier: React.FC = () => {
   const { isMobile } = useDeviceMode();
   const { mode: experienceMode, hasFeature } = useExperience();
   const isSimpleMode = experienceMode === 'simple';
-  const canFnbTables = hasFeature('pos.fnb_tables');
+  const enableTableManagement = usePosStore((s) => s.enableTableManagement);
 
   const {
     cart,
@@ -753,7 +753,7 @@ export const IonicPosCashier: React.FC = () => {
         }}
       />
       <HeldOrdersModal />
-      {canFnbTables && <TableSelectModal />}
+      {enableTableManagement && <TableSelectModal />}
       <IonicCameraScannerModal
         isOpen={isCameraScannerOpen}
         onDismiss={() => setIsCameraScannerOpen(false)}

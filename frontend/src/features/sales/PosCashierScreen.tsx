@@ -512,8 +512,14 @@ export const PosCashierScreen: React.FC<PosCashierScreenProps> = ({ headerSlot }
         recipient_phone: recipientMode !== 'off' ? recipient?.phone : null,
         recipient_notes: recipientMode !== 'off' ? recipient?.notes : null,
         order_type: canDineInTakeaway ? (orderType === 'pos' ? 'dine_in' : orderType) : 'pos',
-        table_id: canTableManagement && selectedTable ? selectedTable.id : null,
-        table_number: canTableManagement && selectedTable ? selectedTable.table_number : null,
+        table_id:
+          canDineInTakeaway && canTableManagement && (orderType === 'dine_in' || orderType === 'pos') && selectedTable
+            ? selectedTable.id
+            : null,
+        table_number:
+          canDineInTakeaway && canTableManagement && (orderType === 'dine_in' || orderType === 'pos') && selectedTable
+            ? selectedTable.table_number
+            : null,
         payments: paymentsList,
         discount_amount: appliedDiscount.type === 'nominal' && discountVal > 0 ? discountVal : undefined,
         discount_percent: appliedDiscount.type === 'percent' && appliedDiscount.value > 0 ? appliedDiscount.value : undefined,
@@ -767,34 +773,32 @@ export const PosCashierScreen: React.FC<PosCashierScreenProps> = ({ headerSlot }
           )}
         </div>
 
-        {(canDineInTakeaway || canTableManagement) && (
+        {canDineInTakeaway && (
           <div className="flex flex-wrap items-center gap-1.5">
-            {canDineInTakeaway && (
-              <div className="grid grid-cols-2 bg-white border border-slate-200 rounded-lg p-0.5 text-[11px] font-bold">
-                <button
-                  type="button"
-                  onClick={() => setOrderType('dine_in')}
-                  className={`px-2 py-1 rounded ${
-                    orderType === 'dine_in' || orderType === 'pos' ? 'bg-teal-600 text-white' : 'text-slate-600'
-                  }`}
-                >
-                  Dine-In
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOrderType('takeaway');
-                    setSelectedTable(null);
-                  }}
-                  className={`px-2 py-1 rounded ${
-                    orderType === 'takeaway' ? 'bg-teal-600 text-white' : 'text-slate-600'
-                  }`}
-                >
-                  Takeaway
-                </button>
-              </div>
-            )}
-            {canTableManagement && (!canDineInTakeaway || orderType !== 'takeaway') && (
+            <div className="grid grid-cols-2 bg-white border border-slate-200 rounded-lg p-0.5 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => setOrderType('dine_in')}
+                className={`px-2 py-1 rounded ${
+                  orderType === 'dine_in' || orderType === 'pos' ? 'bg-teal-600 text-white' : 'text-slate-600'
+                }`}
+              >
+                Dine-In
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOrderType('takeaway');
+                  setSelectedTable(null);
+                }}
+                className={`px-2 py-1 rounded ${
+                  orderType === 'takeaway' ? 'bg-teal-600 text-white' : 'text-slate-600'
+                }`}
+              >
+                Takeaway
+              </button>
+            </div>
+            {canTableManagement && orderType !== 'takeaway' && (
               <button
                 type="button"
                 onClick={() => setTableModalOpen(true)}

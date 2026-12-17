@@ -391,12 +391,36 @@ export const usePosStore = create<PosState>((set, get) => ({
     typeof window !== 'undefined' && localStorage.getItem('salampos_catalog_view_mode') === 'list'
       ? 'list'
       : 'card',
-  enableTableManagement: Boolean(getCachedStoreSettings()?.pos_settings?.enable_table_management ?? false),
-  enableDineInTakeaway: Boolean(getCachedStoreSettings()?.pos_settings?.enable_dine_in_takeaway ?? false),
-  enableFnbMode:
-    Boolean(getCachedStoreSettings()?.pos_settings?.enable_table_management) ||
-    Boolean(getCachedStoreSettings()?.pos_settings?.enable_dine_in_takeaway) ||
-    (typeof window !== 'undefined' && localStorage.getItem('salampos_enable_fnb_mode') === 'true'),
+  enableTableManagement: (() => {
+    const pos = getCachedStoreSettings()?.pos_settings;
+    if (pos && pos.enable_table_management !== undefined) {
+      return Boolean(pos.enable_table_management);
+    }
+    if (pos && pos.enable_fnb_mode !== undefined) {
+      return Boolean(pos.enable_fnb_mode);
+    }
+    return typeof window !== 'undefined' && localStorage.getItem('salampos_enable_fnb_mode') === 'true';
+  })(),
+  enableDineInTakeaway: (() => {
+    const pos = getCachedStoreSettings()?.pos_settings;
+    if (pos && pos.enable_dine_in_takeaway !== undefined) {
+      return Boolean(pos.enable_dine_in_takeaway);
+    }
+    if (pos && pos.enable_fnb_mode !== undefined) {
+      return Boolean(pos.enable_fnb_mode);
+    }
+    return typeof window !== 'undefined' && localStorage.getItem('salampos_enable_fnb_mode') === 'true';
+  })(),
+  enableFnbMode: (() => {
+    const pos = getCachedStoreSettings()?.pos_settings;
+    if (pos && (pos.enable_table_management !== undefined || pos.enable_dine_in_takeaway !== undefined)) {
+      return Boolean(pos.enable_table_management) || Boolean(pos.enable_dine_in_takeaway);
+    }
+    if (pos && pos.enable_fnb_mode !== undefined) {
+      return Boolean(pos.enable_fnb_mode);
+    }
+    return typeof window !== 'undefined' && localStorage.getItem('salampos_enable_fnb_mode') === 'true';
+  })(),
   enableMultiUnit:
     typeof window !== 'undefined' && localStorage.getItem('salampos_enable_multi_unit') === 'true',
   allowNegativeStock: Boolean(getCachedStoreSettings()?.pos_settings?.allow_negative_stock ?? false),
@@ -620,10 +644,12 @@ export const usePosStore = create<PosState>((set, get) => ({
         : Boolean(settings.enable_fnb_mode);
     const fnbEnabled = hasTableManagement || hasDineInTakeaway;
 
-    set({
+    set((state) => ({
       enableTableManagement: hasTableManagement,
       enableDineInTakeaway: hasDineInTakeaway,
-    });
+      orderType: hasDineInTakeaway ? state.orderType : 'pos',
+      selectedTable: hasTableManagement && hasDineInTakeaway ? state.selectedTable : null,
+    }));
     get().setEnableFnbMode(fnbEnabled);
     get().setEnableMultiUnit(Boolean(settings.enable_multi_unit));
     get().setRecipientMode(settings.recipient_mode || 'optional');

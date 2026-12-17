@@ -656,6 +656,12 @@ class PosCheckoutService
                         ]);
                     }
 
+                    if (($resolvedTableId !== null || $resolvedTableNumber !== null) && $resolvedOrderType !== 'dine_in') {
+                        throw ValidationException::withMessages([
+                            'table_id' => ['Meja hanya dapat digunakan untuk jenis pesanan Dine-In.'],
+                        ]);
+                    }
+
                     if (($resolvedTableId !== null || $resolvedTableNumber !== null) && empty($posPolicy['enable_table_management'])) {
                         throw ValidationException::withMessages([
                             'table_id' => ['Manajemen Meja belum diaktifkan pada Pengaturan Toko.'],

@@ -391,6 +391,61 @@ class BusinessCategoryAndOperationalSettingsSeparationTest extends TestCase
             ])
             ->assertStatus(201);
         $this->assertSame('M-LEGACY', $validTableRes->json('data.table_number'));
+
+        // order_type = pos atau takeaway tidak boleh membawa table_id / table_number, dan stok tidak berkurang saat ditolak
+        $stockBeforeInvalidTable = (float) DB::connection('operational')->table('inventory_balances')
+            ->where('tenant_id', $tenantId)
+            ->where('warehouse_id', $whId)
+            ->where('product_variant_id', $variantId)
+            ->value('on_hand_qty');
+
+        $this->withHeaders($headers)
+            ->postJson('/api/v1/pos/checkout', [
+                'branch_id' => $branchId,
+                'warehouse_id' => $whId,
+                'cashier_shift_id' => $shiftId,
+                'order_type' => 'pos',
+                'table_id' => $existingTableId,
+                'items' => [['product_variant_id' => $variantId, 'quantity' => 1, 'unit_price' => 15000]],
+                'payments' => [['payment_method_id' => $pmId, 'amount' => 15000, 'tender_amount' => 15000]],
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['table_id']);
+
+        $this->withHeaders($headers)
+            ->postJson('/api/v1/pos/checkout', [
+                'branch_id' => $branchId,
+                'warehouse_id' => $whId,
+                'cashier_shift_id' => $shiftId,
+                'order_type' => 'takeaway',
+                'table_number' => 'M-LEGACY',
+                'items' => [['product_variant_id' => $variantId, 'quantity' => 1, 'unit_price' => 15000]],
+                'payments' => [['payment_method_id' => $pmId, 'amount' => 15000, 'tender_amount' => 15000]],
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['table_id']);
+
+        // Mismatch table_id dan table_number ditolak 422
+        $this->withHeaders($headers)
+            ->postJson('/api/v1/pos/checkout', [
+                'branch_id' => $branchId,
+                'warehouse_id' => $whId,
+                'cashier_shift_id' => $shiftId,
+                'order_type' => 'dine_in',
+                'table_id' => $existingTableId,
+                'table_number' => 'M-LAIN',
+                'items' => [['product_variant_id' => $variantId, 'quantity' => 1, 'unit_price' => 15000]],
+                'payments' => [['payment_method_id' => $pmId, 'amount' => 15000, 'tender_amount' => 15000]],
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['table_number']);
+
+        $stockAfterInvalidTable = (float) DB::connection('operational')->table('inventory_balances')
+            ->where('tenant_id', $tenantId)
+            ->where('warehouse_id', $whId)
+            ->where('product_variant_id', $variantId)
+            ->value('on_hand_qty');
+        $this->assertSame($stockBeforeInvalidTable, $stockAfterInvalidTable);
     }
 
     public function test_onboarding_fnb_does_not_auto_enable_fnb_settings_or_auto_assign_pb1_tax(): void
@@ -473,6 +528,157 @@ class BusinessCategoryAndOperationalSettingsSeparationTest extends TestCase
 
         $this->assertSame(2000.0, (float) $checkoutRes->json('data.tax_amount'));
         $this->assertSame(22000.0, (float) $checkoutRes->json('data.grand_total'));
+    }
+
+    public function test_tax_calculation_modes_discounts_payment_consistency_and_historical_preservation(): void
+    {
+        $p = $this->provisionTenant('tax');
+        $tenantId = (int) $p['tenant']->id;
+        $branchId = (int) $p['branch']->id;
+        $whId = (int) $p['warehouse']->id;
+        $headers = $this->headers($p['token'], $tenantId, $branchId);
+
+        $unitId = DB::connection('operational')->table('units')->where('tenant_id', $tenantId)->value('id');
+        $prod20k = $this->withHeaders($headers)->postJson('/api/v1/products', [
+            'product_name' => 'Produk 20K',
+            'product_type' => 'goods',
+            'base_unit_id' => $unitId,
+            'selling_price' => 20000,
+            'cost_price' => 10000,
+            'opening_stock_qty' => 50,
+            'opening_stock_warehouse_id' => $whId,
+        ])->assertStatus(201);
+        $var20k = (int) $prod20k->json('data.variants.0.id');
+
+        $prod22k = $this->withHeaders($headers)->postJson('/api/v1/products', [
+            'product_name' => 'Produk 22K',
+            'product_type' => 'goods',
+            'base_unit_id' => $unitId,
+            'selling_price' => 22000,
+            'cost_price' => 10000,
+            'opening_stock_qty' => 50,
+            'opening_stock_warehouse_id' => $whId,
+        ])->assertStatus(201);
+        $var22k = (int) $prod22k->json('data.variants.0.id');
+
+        $prod25k = $this->withHeaders($headers)->postJson('/api/v1/products', [
+            'product_name' => 'Produk 25K',
+            'product_type' => 'goods',
+            'base_unit_id' => $unitId,
+            'selling_price' => 25000,
+            'cost_price' => 10000,
+            'opening_stock_qty' => 50,
+            'opening_stock_warehouse_id' => $whId,
+        ])->assertStatus(201);
+        $var25k = (int) $prod25k->json('data.variants.0.id');
+
+        $shiftId = (int) $this->withHeaders($headers)->postJson('/api/v1/shifts/open', [
+            'branch_id' => $branchId,
+            'opening_cash' => 100000,
+        ])->assertStatus(201)->json('data.id');
+
+        $cashPmId = (int) DB::connection('operational')->table('payment_methods')
+            ->where('tenant_id', $tenantId)->where('is_cash', true)->value('id');
+        $nonCashPmId = (int) DB::connection('operational')->table('payment_methods')
+            ->where('tenant_id', $tenantId)->where('is_cash', false)->value('id');
+
+        // A. Pajak nonaktif -> tax_amount = 0, grand_total = 20.000
+        $resA = $this->withHeaders($headers)->postJson('/api/v1/pos/checkout', [
+            'branch_id' => $branchId,
+            'warehouse_id' => $whId,
+            'cashier_shift_id' => $shiftId,
+            'items' => [['product_variant_id' => $var20k, 'quantity' => 1, 'unit_price' => 20000]],
+            'payments' => [['payment_method_id' => $cashPmId, 'tender_amount' => 20000]],
+        ])->assertStatus(201);
+        $saleAId = (int) $resA->json('data.id');
+        $this->assertSame(0.0, (float) $resA->json('data.tax_amount'));
+        $this->assertSame(20000.0, (float) $resA->json('data.grand_total'));
+
+        // B. Pajak eksklusif 10% -> subtotal 20.000, tax_amount = 2.000, grand_total = 22.000
+        $this->withHeaders($headers)->putJson('/api/v1/saas/store-settings/tax', [
+            'tax_enabled' => true,
+            'tax_name' => 'PPN',
+            'tax_rate' => 10,
+            'tax_inclusive' => false,
+            'rounding_mode' => 0,
+        ])->assertStatus(200);
+
+        $resB = $this->withHeaders($headers)->postJson('/api/v1/pos/checkout', [
+            'branch_id' => $branchId,
+            'warehouse_id' => $whId,
+            'cashier_shift_id' => $shiftId,
+            'items' => [['product_variant_id' => $var20k, 'quantity' => 1, 'unit_price' => 20000]],
+            'payments' => [['payment_method_id' => $cashPmId, 'tender_amount' => 22000]],
+        ])->assertStatus(201);
+        $this->assertSame(2000.0, (float) $resB->json('data.tax_amount'));
+        $this->assertSame(22000.0, (float) $resB->json('data.grand_total'));
+
+        // D. Pengaruh diskon (item discount 2.000 + tx discount 3.000 dari 25.000 -> net 20.000 -> tax 2.000, grand_total 22.000)
+        $resD = $this->withHeaders($headers)->postJson('/api/v1/pos/checkout', [
+            'branch_id' => $branchId,
+            'warehouse_id' => $whId,
+            'cashier_shift_id' => $shiftId,
+            'discount_amount' => 3000,
+            'items' => [['product_variant_id' => $var25k, 'quantity' => 1, 'unit_price' => 25000, 'discount_amount' => 2000]],
+            'payments' => [['payment_method_id' => $cashPmId, 'tender_amount' => 22000]],
+        ])->assertStatus(201);
+        $this->assertSame(2000.0, (float) $resD->json('data.tax_amount'));
+        $this->assertSame(22000.0, (float) $resD->json('data.grand_total'));
+
+        // E. Konsistensi pembayaran terhadap grand_total setelah pajak (22.000)
+        // Tunai kurang (hanya bayar 20.000) ditolak 422
+        $this->withHeaders($headers)->postJson('/api/v1/pos/checkout', [
+            'branch_id' => $branchId,
+            'warehouse_id' => $whId,
+            'cashier_shift_id' => $shiftId,
+            'items' => [['product_variant_id' => $var20k, 'quantity' => 1, 'unit_price' => 20000]],
+            'payments' => [['payment_method_id' => $cashPmId, 'tender_amount' => 20000]],
+        ])->assertStatus(422);
+
+        // Non-tunai tidak sesuai grand_total (20.000 != 22.000) ditolak 422
+        $this->withHeaders($headers)->postJson('/api/v1/pos/checkout', [
+            'branch_id' => $branchId,
+            'warehouse_id' => $whId,
+            'cashier_shift_id' => $shiftId,
+            'items' => [['product_variant_id' => $var20k, 'quantity' => 1, 'unit_price' => 20000]],
+            'payments' => [['payment_method_id' => $nonCashPmId, 'tender_amount' => 20000]],
+        ])->assertStatus(422);
+
+        // Split payment (tunai 12.000 + non-tunai 10.000 = 22.000) berhasil
+        $this->withHeaders($headers)->postJson('/api/v1/pos/checkout', [
+            'branch_id' => $branchId,
+            'warehouse_id' => $whId,
+            'cashier_shift_id' => $shiftId,
+            'items' => [['product_variant_id' => $var20k, 'quantity' => 1, 'unit_price' => 20000]],
+            'payments' => [
+                ['payment_method_id' => $cashPmId, 'tender_amount' => 12000],
+                ['payment_method_id' => $nonCashPmId, 'tender_amount' => 10000],
+            ],
+        ])->assertStatus(201);
+
+        // C. Pajak inklusif 10% -> harga 22.000 sudah termasuk pajak -> tax_amount = 22.000 * 10 / 110 = 2.000, grand_total = 22.000
+        $this->withHeaders($headers)->putJson('/api/v1/saas/store-settings/tax', [
+            'tax_enabled' => true,
+            'tax_name' => 'PPN',
+            'tax_rate' => 10,
+            'tax_inclusive' => true,
+            'rounding_mode' => 0,
+        ])->assertStatus(200);
+
+        $resC = $this->withHeaders($headers)->postJson('/api/v1/pos/checkout', [
+            'branch_id' => $branchId,
+            'warehouse_id' => $whId,
+            'cashier_shift_id' => $shiftId,
+            'items' => [['product_variant_id' => $var22k, 'quantity' => 1, 'unit_price' => 22000]],
+            'payments' => [['payment_method_id' => $nonCashPmId, 'tender_amount' => 22000]],
+        ])->assertStatus(201);
+        $this->assertSame(2000.0, (float) $resC->json('data.tax_amount'));
+        $this->assertSame(22000.0, (float) $resC->json('data.grand_total'));
+
+        // Pastikan transaksi lama (saleA) tetap memiliki tax_amount = 0 meskipun pengaturan pajak telah diubah
+        $saleARow = DB::connection('operational')->table('sales')->where('id', $saleAId)->first();
+        $this->assertSame(0.0, (float) $saleARow->tax_amount);
+        $this->assertSame(20000.0, (float) $saleARow->grand_total);
     }
 
     public function test_services_category_can_create_goods_and_services_with_barcode_variants_and_multi_unit_and_preserves_data_on_category_change(): void
