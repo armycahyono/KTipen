@@ -20,7 +20,19 @@ KTipen menggunakan arsitektur **Modular Monolith Laravel dengan Split-Database (
 3. **Status Migration Warisan SalamPOS (Diarsipkan / Tidak Aktif di Split-DB):**
    - `ModularMonolithServiceProvider` mendaftarkan 11 module provider (`SaaS`, `Platform`, `Branch`, `Employee`, `Catalog`, `Sales`, `Inventory`, `Procurement`, `Customer`, `Expense`, `Reporting`), dan **tidak ada** provider yang memanggil `loadMigrationsFrom()`.
    - Sebelum Phase 4B, terdapat **20 file migration** langsung di `database/migrations/` dan **3 file** di `database/migrations/12_cross_module_fks/` (total 23 file yang membentuk **15 tabel** plus alter/backfill SalamPOS lama). Pada Phase 4B, seluruh 23 file tersebut telah diarsipkan ke `database/legacy_migrations_archive/root/` (termasuk subdirektori `12_cross_module_fks/`), sehingga perintah standar `php artisan migrate` tidak lagi memindai migration warisan.
-   - Migration pada `app/Modules/*/Database/Migrations/` (154 tabel unik) tidak dimuat oleh provider KTipen dan tetap disimpan sebagai referensi historis hingga audit ketergantungan modul selesai.
+   - Migration pada `app/Modules/*/Database/Migrations/` (**169 file**, **154 tabel unik**) tidak dimuat oleh provider KTipen. Pada Phase 4C diputuskan untuk **belum memindahkannya** karena masih terdapat 4 file test lama (`Phase4DatabaseRebuildTest.php`, `OfficialCommercialPricingSyncTest.php`, `Phase6HighBacklogCompletionTest.php`, `SharedWarehouseStage1MigrationAndEntitlementTest.php`) yang mereferensikan path tersebut secara langsung.
+
+---
+
+## 13. Hasil Evaluasi & Penyelarasan Phase 4C
+
+- **Kode Aktif yang Diselaraskan ke Split-DB:**
+  - `PlatformConsoleController` (`billing`, `confirmBilling`, `updateTenantSubscription`, `recordPlatformActivity`): dipindahkan dari `DB::table(...)` default (`operational`) dan tabel legacy `activity_logs` / `plan_entitlements` ke `DB::connection('platform')`, kolom resmi `tenant_code`/`starts_at`/`ends_at`, `platform_settings`, dan `TenantAuditLogger::logPlatform(...)`.
+  - `StoreSettingsController::requestSubscriptionChange`: dipindahkan dari `system_notifications` & `activity_logs` ke `DB::connection('platform')->table('support_tickets')` + `TenantAuditLogger::logInternal(...)`.
+- **Kode Legacy yang Sengaja Dipertahankan (Butuh Keputusan/Fase Lanjutan):**
+  - `PlatformBillingController`, `SubscriptionBillingService`, `TenantSubscriptionPortalController` (`saas_invoices`, `platform_finance_*`, `tenant_addons`): masih memiliki route aktif (`/api/v1/platform/billing/overview`, `/api/v1/saas/invoices*`, `/api/v1/saas/subscription-portal/overview`) dan test lama; belum diselaraskan penuh ke `invoices` / `platform_payments` karena membutuhkan keputusan desain alur invoice & add-on komersial.
+  - `TenantReportsController` (`/api/v1/reporting/center`) & `StockCount*` (`stock_counts`): dipertahankan sementara karena masih dirujuk route & test lama; endpoint laporan aktif KTipen menggunakan `KtipenReportingController` (`/api/v1/reports/*`).
+  - `TenantOnboardingService`: dipertahankan untuk kompatibilitas test lama; registrasi aktif menggunakan `TenantProvisioningService`.
 
 **Total Tabel Aktif KTipen Saat Ini:** **66 tabel** (`11 Platform` + `55 Operational`).
 

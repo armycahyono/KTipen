@@ -28,6 +28,7 @@
 
 ---
 
-## 3. Rencana Implementasi (Fase Mendatang)
+## 3. Hasil Verifikasi Aktual & Rencana Implementasi
 
-- Perubahan dari `cascadeOnDelete()` ke `restrictOnDelete()` pada tabel transaksi & billing **tidak dijalankan pada Phase 4B**, dan baru akan dieksekusi melalui migration terpisah setelah kebijakan ini disetujui dan diuji terhadap seluruh test suite penghapusan/pembatalan data.
+- **Sudah Terlindungi di Skema Aktif (`operational`):** `sales.branch_id`, `sales.warehouse_id`, `sales.user_id`, `sale_items.product_variant_id`, dan `payments.payment_method_id` **sudah** menggunakan `restrictOnDelete()`, sehingga penghapusan fisik master data yang sudah bertransaksi otomatis ditolak oleh database. `tenants` menggunakan `softDeletes()`, sehingga soft delete tidak memicu `ON DELETE CASCADE`.
+- Perubahan lanjutan dari `cascadeOnDelete()` ke `restrictOnDelete()` pada `tenant_subscriptions.tenant_id` dan `invoices.tenant_id` (untuk mencegah risiko `forceDelete()`) **tidak dijalankan pada Phase 4C**, dan baru akan dieksekusi melalui migration terpisah setelah disetujui bersama keputusan bisnis retensi tenant.

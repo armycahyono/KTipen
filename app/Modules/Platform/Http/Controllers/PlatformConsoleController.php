@@ -48,27 +48,20 @@ class PlatformConsoleController extends Controller
 
     private function recordPlatformActivity(Request $request, string $action, string $description, ?string $subjectType = null, ?int $subjectId = null, array $properties = []): void
     {
-        try {
-            $targetTenantId = ($subjectType === 'Tenant' && $subjectId)
-                ? $subjectId
-                : (int) ($properties['tenant_id'] ?? 1);
+        $targetTenantId = ($subjectType === 'Tenant' && $subjectId)
+            ? $subjectId
+            : (int) ($properties['tenant_id'] ?? 0);
 
-            DB::table('activity_logs')->insert([
-                'tenant_id' => $targetTenantId,
-                'branch_id' => null,
-                'user_id' => $request->user()?->id,
-                'module' => 'platform',
-                'action' => $action,
-                'description' => $description,
-                'subject_type' => $subjectType,
-                'subject_id' => $subjectId,
-                'properties' => empty($properties) ? null : json_encode($properties),
-                'ip_address' => $request->ip(),
-                'created_at' => now(),
-            ]);
-        } catch (\Throwable) {
-            // Jangan gagalkan aksi utama jika logging aktivitas bermasalah
-        }
+        TenantAuditLogger::logPlatform(
+            request: $request,
+            tenantId: $targetTenantId,
+            action: $action,
+            description: $description,
+            severity: 'important',
+            subjectType: $subjectType,
+            subjectId: $subjectId,
+            extraProps: $properties
+        );
     }
 
     public function logSupportImpersonation(Request $request, int $id): JsonResponse
@@ -703,23 +696,22 @@ class PlatformConsoleController extends Controller
             return $err;
         }
 
-        $subscriptions = DB::table('tenant_subscriptions as ts')
+        $subscriptions = DB::connection('platform')->table('tenant_subscriptions as ts')
             ->join('tenants as t', 't.id', '=', 'ts.tenant_id')
             ->join('subscription_plans as sp', 'sp.id', '=', 'ts.subscription_plan_id')
             ->select(
                 'ts.id',
                 'ts.tenant_id',
                 't.name as tenant_name',
-                't.business_code',
+                't.tenant_code',
                 'sp.id as plan_id',
                 'sp.name as plan_name',
                 'sp.price_monthly',
                 'sp.price_yearly',
                 'ts.billing_cycle',
                 'ts.status',
-                'ts.start_date',
-                'ts.end_date',
-                'ts.auto_renew',
+                'ts.starts_at',
+                'ts.ends_at',
                 'ts.updated_at'
             )
             ->orderByDesc('ts.id')
@@ -734,15 +726,15 @@ class PlatformConsoleController extends Controller
                     'invoice_number' => 'SUB-' . str_pad((string) $row->id, 5, '0', STR_PAD_LEFT),
                     'tenant_id' => (int) $row->tenant_id,
                     'tenant_name' => $row->tenant_name,
-                    'business_code' => $row->business_code,
+                    'business_code' => $row->tenant_code,
+                    'tenant_code' => $row->tenant_code,
                     'plan_id' => (int) $row->plan_id,
                     'plan_name' => $row->plan_name . ' (' . ($row->billing_cycle === 'yearly' ? 'Tahunan' : 'Bulanan') . ')',
                     'billing_cycle' => $row->billing_cycle,
                     'amount' => $amount,
                     'status' => $row->status,
-                    'start_date' => $row->start_date,
-                    'due_date' => $row->end_date,
-                    'auto_renew' => (bool) $row->auto_renew,
+                    'start_date' => $row->starts_at,
+                    'due_date' => $row->ends_at,
                 ];
             });
 
@@ -755,7 +747,8 @@ class PlatformConsoleController extends Controller
             return $err;
         }
 
-        $sub = DB::table('tenant_subscriptions')->where('id', $subscriptionId)->first();
+        $platformDb = DB::connection('platform');
+        $sub = $platformDb->table('tenant_subscriptions')->where('id', $subscriptionId)->first();
         if (!$sub) {
             return ApiResponse::error(
                 title: 'Langganan Tidak Ditemukan',
@@ -769,30 +762,34 @@ class PlatformConsoleController extends Controller
             ? now()->addYear()
             : now()->addMonth();
 
-        DB::table('tenant_subscriptions')->where('id', $subscriptionId)->update([
+        $platformDb->table('tenant_subscriptions')->where('id', $subscriptionId)->update([
             'status' => 'active',
-            'end_date' => $newEndDate,
+            'ends_at' => $newEndDate,
             'updated_at' => now(),
         ]);
 
-        DB::table('tenants')->where('id', $sub->tenant_id)->update([
+        $platformDb->table('tenants')->where('id', $sub->tenant_id)->update([
             'status' => 'active',
             'updated_at' => now(),
         ]);
 
-        $tenant = DB::table('tenants')->where('id', $sub->tenant_id)->first();
+        TenantEntitlementService::forgetCache((int) $sub->tenant_id);
+
+        $tenant = $platformDb->table('tenants')->where('id', $sub->tenant_id)->first();
         $this->recordPlatformActivity(
             $request,
             'SUBSCRIPTION_PAYMENT_VERIFIED',
             "Memverifikasi & mengaktifkan langganan SUB-{$subscriptionId} untuk tenant \"{$tenant?->name}\" hingga {$newEndDate->format('Y-m-d')}.",
             'TenantSubscription',
-            $subscriptionId
+            $subscriptionId,
+            ['tenant_id' => (int) $sub->tenant_id]
         );
 
         return ApiResponse::success([
             'id' => $subscriptionId,
             'status' => 'active',
             'end_date' => $newEndDate->toDateTimeString(),
+            'ends_at' => $newEndDate->toDateTimeString(),
         ], 'Pembayaran berhasil dikonfirmasi dan langganan diaktifkan.');
     }
 
@@ -1279,7 +1276,8 @@ class PlatformConsoleController extends Controller
             return $err;
         }
 
-        $tenant = DB::table('tenants')->where('id', $id)->first();
+        $platformDb = DB::connection('platform');
+        $tenant = $platformDb->table('tenants')->where('id', $id)->first();
         if (!$tenant) {
             return ApiResponse::error(
                 title: 'Tenant Tidak Ditemukan',
@@ -1290,7 +1288,7 @@ class PlatformConsoleController extends Controller
         }
 
         $validated = $request->validate([
-            'subscription_plan_id' => ['required', 'integer', 'exists:subscription_plans,id'],
+            'subscription_plan_id' => ['required', 'integer', 'exists:platform.subscription_plans,id'],
             'billing_cycle' => ['nullable', 'in:monthly,yearly'],
             'duration_months' => ['nullable', 'integer', 'in:1,12'],
             'trial_days' => ['nullable', 'integer', 'min:1', 'max:365'],
@@ -1304,41 +1302,43 @@ class PlatformConsoleController extends Controller
         if (!empty($validated['custom_end_date'])) {
             $endDate = \Carbon\Carbon::parse($validated['custom_end_date'])->endOfDay();
         } elseif ($validated['status'] === 'trial') {
-            $defaultTrialDays = (int) (DB::table('plan_entitlements')
-                ->where('subscription_plan_id', $validated['subscription_plan_id'])
-                ->where('entitlement_key', 'trial_days')
-                ->value('entitlement_value') ?? 14);
+            $defaultTrialDays = (int) ($platformDb->table('platform_settings')
+                ->where('setting_key', 'trial_days')
+                ->value('setting_value') ?? 30);
             $trialDays = (int) ($validated['trial_days'] ?? $defaultTrialDays);
             $endDate = now()->addDays(max(1, $trialDays));
         } else {
             $endDate = now()->addMonths($durationMonths);
         }
 
-        $existing = DB::table('tenant_subscriptions')->where('tenant_id', $id)->orderByDesc('id')->first();
+        $existing = $platformDb->table('tenant_subscriptions')->where('tenant_id', $id)->orderByDesc('id')->first();
 
         if ($existing) {
-            DB::table('tenant_subscriptions')->where('id', $existing->id)->update([
+            $platformDb->table('tenant_subscriptions')->where('id', $existing->id)->update([
                 'subscription_plan_id' => $validated['subscription_plan_id'],
                 'billing_cycle' => $billingCycle,
                 'status' => $validated['status'],
-                'end_date' => $endDate,
+                'ends_at' => $endDate,
+                'trial_ends_at' => $validated['status'] === 'trial' ? $endDate : $existing->trial_ends_at,
                 'updated_at' => now(),
             ]);
         } else {
-            DB::table('tenant_subscriptions')->insert([
+            $platformDb->table('tenant_subscriptions')->insert([
                 'tenant_id' => $id,
                 'subscription_plan_id' => $validated['subscription_plan_id'],
-                'start_date' => now(),
-                'end_date' => $endDate,
+                'starts_at' => now(),
+                'ends_at' => $endDate,
+                'trial_ends_at' => $validated['status'] === 'trial' ? $endDate : null,
                 'billing_cycle' => $billingCycle,
                 'status' => $validated['status'],
-                'auto_renew' => true,
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
         }
 
-        $plan = DB::table('subscription_plans')->where('id', $validated['subscription_plan_id'])->first();
+        TenantEntitlementService::forgetCache($id);
+
+        $plan = $platformDb->table('subscription_plans')->where('id', $validated['subscription_plan_id'])->first();
         $this->recordPlatformActivity(
             $request,
             'TENANT_PLAN_CHANGED',
@@ -1349,6 +1349,7 @@ class PlatformConsoleController extends Controller
 
         return ApiResponse::success([
             'end_date' => $endDate->toDateTimeString(),
+            'ends_at' => $endDate->toDateTimeString(),
             'billing_cycle' => $billingCycle,
             'status' => $validated['status'],
         ], 'Paket langganan tenant berhasil diperbarui.');

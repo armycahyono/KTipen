@@ -240,4 +240,122 @@ class DatabaseSplitConnectionAndModelHardeningTest extends TestCase
         $decodedNew = json_decode((string) $opTriggeredLog->new_values, true);
         $this->assertSame((int) $operationalUser->id, (int) ($decodedNew['operational_user_id'] ?? 0));
     }
+
+    public function test_platform_billing_console_and_tenant_subscription_request_work_on_split_db(): void
+    {
+        $provisioned = app(TenantProvisioningService::class)->registerAndProvision([
+            'owner_name' => 'Owner Billing',
+            'store_name' => 'Toko Billing',
+            'email' => 'billing.op.' . uniqid() . '@ktipen.test',
+            'password' => 'SecretPass123!',
+            'plan_code' => 'BUSINESS',
+            'start_trial' => true,
+        ]);
+        $tenantId = (int) $provisioned['tenant']->id;
+        $branchId = (int) $provisioned['branch']->id;
+        $subscriptionId = (int) $provisioned['subscription']->id;
+        $ownerToken = $provisioned['user']->createToken('owner-billing', ["tenant:{$tenantId}", 'role:owner'])->plainTextToken;
+
+        $proPlanId = (int) DB::connection('platform')->table('subscription_plans')
+            ->where('code', 'PRO')
+            ->value('id');
+
+        // 1. Tenant mengajukan permintaan upgrade paket -> membuat support_ticket di platform + operational_audit_logs
+        $this->withHeaders([
+            'Authorization' => "Bearer {$ownerToken}",
+            'X-Tenant-Id' => (string) $tenantId,
+            'X-Branch-Id' => (string) $branchId,
+            'Accept' => 'application/json',
+        ])->postJson('/api/v1/saas/subscription-requests', [
+            'subscription_plan_id' => $proPlanId,
+            'duration_months' => 12,
+            'notes' => 'Upgrade tahunan Phase 4C',
+        ])->assertStatus(201);
+
+        $this->assertTrue(
+            DB::connection('platform')->table('support_tickets')->where('tenant_id', $tenantId)->exists()
+        );
+        $this->assertTrue(
+            DB::connection('operational')->table('operational_audit_logs')
+                ->where('tenant_id', $tenantId)
+                ->where('action', 'SUBSCRIPTION_RENEWAL_REQUESTED')
+                ->exists()
+        );
+
+        // 2. Platform admin membaca GET /api/v1/platform/billing & konfirmasi langganan
+        $platformUser = PlatformUser::on('platform')->create([
+            'name' => 'Platform Finance',
+            'email' => 'plat.fin.' . uniqid() . '@ktipen.test',
+            'password' => Hash::make('SecretPass123!'),
+            'role' => 'platform_finance',
+            'is_active' => true,
+        ]);
+        $platToken = $platformUser->createToken('plat-fin', ['platform:access', 'platform:role:platform_finance'])->plainTextToken;
+
+        $this->app['auth']->forgetGuards();
+        $this->withHeaders([
+            'Authorization' => "Bearer {$platToken}",
+            'Accept' => 'application/json',
+        ])->getJson('/api/v1/platform/billing')
+            ->assertStatus(200)
+            ->assertJsonFragment(['tenant_id' => $tenantId]);
+
+        $this->withHeaders([
+            'Authorization' => "Bearer {$platToken}",
+            'Accept' => 'application/json',
+        ])->postJson("/api/v1/platform/billing/{$subscriptionId}/confirm")
+            ->assertStatus(200)
+            ->assertJsonPath('data.status', 'active');
+
+        $updatedSub = DB::connection('platform')->table('tenant_subscriptions')->where('id', $subscriptionId)->first();
+        $this->assertSame('active', $updatedSub->status);
+        $this->assertNotNull($updatedSub->ends_at);
+    }
+
+    public function test_foreign_key_restrict_and_soft_delete_preserve_transaction_and_billing_history(): void
+    {
+        $provisioned = app(TenantProvisioningService::class)->registerAndProvision([
+            'owner_name' => 'Owner FK',
+            'store_name' => 'Toko FK',
+            'email' => 'fk.op.' . uniqid() . '@ktipen.test',
+            'password' => 'SecretPass123!',
+            'plan_code' => 'PRO',
+        ]);
+        $tenantId = (int) $provisioned['tenant']->id;
+        $branchId = (int) $provisioned['branch']->id;
+        $whId = (int) $provisioned['warehouse']->id;
+        $userId = (int) $provisioned['user']->id;
+
+        // Buat 1 transaksi penjualan pada branch & warehouse tersebut
+        DB::connection('operational')->table('sales')->insert([
+            'tenant_id' => $tenantId,
+            'branch_id' => $branchId,
+            'warehouse_id' => $whId,
+            'user_id' => $userId,
+            'invoice_number' => 'INV-FK-' . uniqid(),
+            'subtotal' => 10000,
+            'grand_total' => 10000,
+            'paid_amount' => 10000,
+            'payment_status' => 'paid',
+            'status' => 'completed',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // Penghapusan fisik branch yang sudah memiliki transaksi wajib ditolak FK RESTRICT
+        $threwRestrict = false;
+        try {
+            DB::connection('operational')->table('branches')->where('id', $branchId)->delete();
+        } catch (\Illuminate\Database\QueryException) {
+            $threwRestrict = true;
+        }
+        $this->assertTrue($threwRestrict, 'Penghapusan fisik branch yang sudah memiliki transaksi wajib ditolak FK.');
+
+        // Soft delete pada Tenant tidak memicu cascade hapus tenant_subscriptions
+        $tenantModel = Tenant::findOrFail($tenantId);
+        $tenantModel->delete();
+        $this->assertTrue(
+            DB::connection('platform')->table('tenant_subscriptions')->where('tenant_id', $tenantId)->exists()
+        );
+    }
 }

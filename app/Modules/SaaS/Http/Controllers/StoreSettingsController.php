@@ -513,44 +513,39 @@ class StoreSettingsController
 
         $tenantId = $this->resolveTenantId($request);
         $validated = $request->validate([
-            'subscription_plan_id' => ['required', 'integer', 'exists:subscription_plans,id'],
+            'subscription_plan_id' => ['required', 'integer', 'exists:platform.subscription_plans,id'],
             'duration_months' => ['required', 'integer', 'in:1,12'],
             'notes' => ['nullable', 'string', 'max:500'],
         ]);
 
-        $plan = DB::table('subscription_plans')->where('id', $validated['subscription_plan_id'])->first();
-        $tenant = DB::table('tenants')->where('id', $tenantId)->first();
+        $platformDb = DB::connection('platform');
+        $plan = $platformDb->table('subscription_plans')->where('id', $validated['subscription_plan_id'])->first();
+        $tenant = $platformDb->table('tenants')->where('id', $tenantId)->first();
 
-        $id = DB::table('system_notifications')->insertGetId([
+        $ticketCode = 'SUBREQ-' . strtoupper(Str::random(6));
+        $id = $platformDb->table('support_tickets')->insertGetId([
             'tenant_id' => $tenantId,
-            'user_id' => $request->user()?->id,
-            'template_id' => null,
-            'title' => "Permintaan Paket {$plan->name} ({$validated['duration_months']} Bulan)",
-            'body' => "Toko \"{$tenant?->name}\" mengajukan perpanjangan/upgrade ke paket {$plan->name} selama {$validated['duration_months']} bulan." . (!empty($validated['notes']) ? " Catatan: {$validated['notes']}" : ''),
-            'category' => 'system',
-            'channel' => 'in_app',
-            'action_url' => 'high',
-            'source_type' => 'support_ticket',
-            'source_id' => $validated['subscription_plan_id'],
-            'is_read' => false,
-            'delivery_status' => 'pending',
-            'sent_at' => now(),
+            'ticket_code' => $ticketCode,
+            'created_by_user_id' => $request->user()?->id,
+            'creator_name' => $request->user()?->name,
+            'subject' => "Permintaan Paket {$plan->name} ({$validated['duration_months']} Bulan)",
+            'description' => "Toko \"{$tenant?->name}\" mengajukan perpanjangan/upgrade ke paket {$plan->name} selama {$validated['duration_months']} bulan." . (!empty($validated['notes']) ? " Catatan: {$validated['notes']}" : ''),
+            'priority' => 'high',
+            'status' => 'open',
             'created_at' => now(),
             'updated_at' => now(),
         ]);
 
-        DB::table('activity_logs')->insert([
-            'tenant_id' => $tenantId,
-            'branch_id' => null,
-            'user_id' => $request->user()?->id,
-            'module' => 'saas',
-            'action' => 'SUBSCRIPTION_RENEWAL_REQUESTED',
-            'description' => "Toko \"{$tenant?->name}\" mengajukan paket {$plan->name} ({$validated['duration_months']} bulan).",
-            'subject_type' => 'SubscriptionPlan',
-            'subject_id' => $plan->id,
-            'ip_address' => $request->ip(),
-            'created_at' => now(),
-        ]);
+        TenantAuditLogger::logInternal(
+            request: $request,
+            tenantId: $tenantId,
+            module: 'saas',
+            action: 'SUBSCRIPTION_RENEWAL_REQUESTED',
+            description: "Toko \"{$tenant?->name}\" mengajukan paket {$plan->name} ({$validated['duration_months']} bulan).",
+            severity: 'important',
+            subjectType: 'SubscriptionPlan',
+            subjectId: (int) $plan->id
+        );
 
         return ApiResponse::success([
             'request_id' => $id,

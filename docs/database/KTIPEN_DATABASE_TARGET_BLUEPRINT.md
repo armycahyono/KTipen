@@ -72,9 +72,12 @@ Total keseluruhan tabel aktif pada blueprint ini adalah **66 tabel** (`11 Platfo
    - Menambahkan Composer scripts resmi (`migrate:platform`, `migrate:operational`, `migrate:all`) serta dokumentasi `KTIPEN_DATABASE_INSTALLATION.md` dan `KTIPEN_DATABASE_DELETE_POLICY.md`.
    - Menambahkan `protected $connection = 'operational';` secara eksplisit pada 6 model yang belum memilikinya (`Branch`, `Warehouse`, `CashRegister`, `CashMovement`, `GoodsReceipt`, `GoodsReceiptItem`).
    - Menyelaraskan `TenantAuditLogger` dari tabel warisan `activity_logs` ke `operational_audit_logs` dan `platform_audit_logs`.
-2. **Phase 4C — Pembersihan Bertahap Kode Legacy & Evaluasi Billing/FK (Berikutnya):**
-   - Audit lanjutan dan pembersihan bertahap service/controller/model warisan yang masih memiliki referensi (`SubscriptionBillingService`, `PlatformBillingController`, `TenantReportsController`, `StockCount`, `TenantOnboardingService`).
-   - Mengarsipkan `app/Modules/*/Database/Migrations/` setelah ketergantungan modul dipastikan bersih.
-   - Evaluasi implementasi `platform_payments` dan penerapan bertahap `restrictOnDelete()` sesuai `KTIPEN_DATABASE_DELETE_POLICY.md`.
-3. **Phase 5 — Add-On Terpisah (Storefront / KDS):**
+2. **Phase 4C — Penyelarasan Billing/Audit Aktif & Evaluasi FK/Migration Modul (Selesai):**
+   - Menyelaraskan `PlatformConsoleController` (`billing`, `confirmBilling`, `updateTenantSubscription`, `recordPlatformActivity`) ke `DB::connection('platform')` dan kolom resmi `ktipen_platform`.
+   - Menyelaraskan `StoreSettingsController::requestSubscriptionChange` ke `support_tickets` (`platform`) dan `operational_audit_logs` (`operational`).
+   - Memverifikasi bahwa `sales` dan detail transaksi operasional sudah dilindungi `restrictOnDelete()` terhadap master (`branches`, `warehouses`, `users`, `product_variants`, `payment_methods`), serta `tenants` memakai `softDeletes()` sehingga tidak memicu `ON DELETE CASCADE`.
+   - Menetapkan **169 file** `app/Modules/*/Database/Migrations/` tetap sebagai referensi historis hingga 4 test lama yang merujuknya dimigrasikan, serta mempertahankan `PlatformBillingController`/`SubscriptionBillingService`/`platform_payments` untuk keputusan desain billing komersial pada fase berikutnya.
+3. **Phase 4D — Konsolidasi Billing Invoice (`invoices` vs `saas_invoices`) & Pembersihan Test/Service Legacy:**
+   - Memutuskan nasib `platform_payments`, mengonsolidasikan endpoint invoice `/api/v1/saas/invoices*` ke tabel `invoices` (`ktipen_platform`), memigrasikan 4 test lama dari `app/Modules/*/Database/Migrations/`, dan meninjau `cascadeOnDelete()` pada `tenants`.
+4. **Phase 5 — Add-On Terpisah (Storefront / KDS):**
    - Bangun modul add-on (seperti Storefront atau Kitchen Display) di atas pondasi `operational_settings` dan entitlement tanpa mengotori tabel Core.
