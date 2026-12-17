@@ -1732,6 +1732,16 @@ class PlatformConsoleController extends Controller
         ]);
 
         $platformDb = DB::connection('platform');
+        $ticket = $platformDb->table('support_tickets')->where('id', $id)->first();
+        if (!$ticket) {
+            return ApiResponse::error(
+                title: 'Tiket Tidak Ditemukan',
+                message: "Tiket bantuan ID {$id} tidak ditemukan.",
+                statusCode: Response::HTTP_NOT_FOUND,
+                errorCode: 'ERR_TICKET_NOT_FOUND'
+            );
+        }
+
         $update = [
             'status' => $validated['status'],
             'updated_at' => now(),
@@ -1967,10 +1977,76 @@ class PlatformConsoleController extends Controller
             'role' => ['required', 'in:super_admin,platform_finance,platform_support'],
         ]);
 
-        DB::connection('platform')->table('platform_users')->where('id', $id)->update([
-            'role' => $validated['role'],
-            'updated_at' => now(),
-        ]);
+        if ((int) $request->user()->id === $id && $validated['role'] !== 'super_admin') {
+            return ApiResponse::error(
+                title: 'Aksi Ditolak',
+                message: 'Anda tidak dapat menurunkan peran akun Super Admin Anda sendiri.',
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: 'ERR_SELF_DEMOTE_FORBIDDEN'
+            );
+        }
+
+        $platformDb = DB::connection('platform');
+        $result = $platformDb->transaction(function () use ($platformDb, $id, $validated) {
+            $target = $platformDb->table('platform_users')
+                ->where('id', $id)
+                ->whereNull('deleted_at')
+                ->whereIn('role', ['super_admin', 'platform_admin', 'platform_finance', 'platform_support', 'support'])
+                ->lockForUpdate()
+                ->first();
+
+            if (!$target) {
+                return ['error' => 'not_found'];
+            }
+
+            if ($target->role === 'super_admin' && $validated['role'] !== 'super_admin') {
+                if (!$this->hasOtherActiveSuperAdminLocked($platformDb, $id)) {
+                    return ['error' => 'last_super_admin'];
+                }
+            }
+
+            $platformDb->table('platform_users')->where('id', $id)->update([
+                'role' => $validated['role'],
+                'updated_at' => now(),
+            ]);
+
+            if ($validated['role'] !== (string) $target->role) {
+                $platformDb->table('platform_personal_access_tokens')->where('tokenable_id', $id)->delete();
+            }
+
+            return [
+                'error' => null,
+                'target' => $target,
+            ];
+        });
+
+        if ($result['error'] === 'not_found') {
+            return ApiResponse::error(
+                title: 'Operator Tidak Ditemukan',
+                message: 'Anggota tim platform tidak ditemukan.',
+                statusCode: Response::HTTP_NOT_FOUND,
+                errorCode: 'ERR_PLATFORM_STAFF_NOT_FOUND'
+            );
+        }
+
+        if ($result['error'] === 'last_super_admin') {
+            return ApiResponse::error(
+                title: 'Aksi Ditolak',
+                message: 'Minimal harus ada satu Super Admin aktif di platform.',
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: 'ERR_LAST_SUPER_ADMIN'
+            );
+        }
+
+        $target = $result['target'];
+        $this->recordPlatformActivity(
+            $request,
+            'PLATFORM_STAFF_ROLE_UPDATED',
+            "Mengubah peran operator platform \"{$target->name}\" dari {$target->role} menjadi {$validated['role']}.",
+            'PlatformUser',
+            $id,
+            ['old_role' => $target->role, 'new_role' => $validated['role']]
+        );
 
         return ApiResponse::success(['role' => $validated['role']], 'Peran staf platform berhasil diubah.');
     }
@@ -1979,22 +2055,6 @@ class PlatformConsoleController extends Controller
     {
         if ($err = $this->ensureSuperAdmin($request)) {
             return $err;
-        }
-
-        $platformDb = DB::connection('platform');
-        $target = $platformDb->table('platform_users')
-            ->where('id', $id)
-            ->whereNull('deleted_at')
-            ->whereIn('role', ['super_admin', 'platform_admin', 'platform_finance', 'platform_support', 'support'])
-            ->first();
-
-        if (!$target) {
-            return ApiResponse::error(
-                title: 'Operator Tidak Ditemukan',
-                message: 'Anggota tim platform tidak ditemukan.',
-                statusCode: Response::HTTP_NOT_FOUND,
-                errorCode: 'ERR_PLATFORM_STAFF_NOT_FOUND'
-            );
         }
 
         $validated = $request->validate([
@@ -2015,23 +2075,7 @@ class PlatformConsoleController extends Controller
             );
         }
 
-        if ($target->role === 'super_admin' && ($validated['role'] !== 'super_admin' || $validated['status'] !== 'active')) {
-            $otherSuperAdmins = $platformDb->table('platform_users')
-                ->whereNull('deleted_at')
-                ->where('role', 'super_admin')
-                ->where('is_active', true)
-                ->where('id', '!=', $id)
-                ->count();
-            if ($otherSuperAdmins === 0) {
-                return ApiResponse::error(
-                    title: 'Aksi Ditolak',
-                    message: 'Minimal harus ada satu Super Admin aktif di platform.',
-                    statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
-                    errorCode: 'ERR_LAST_SUPER_ADMIN'
-                );
-            }
-        }
-
+        $platformDb = DB::connection('platform');
         $normalizedEmail = strtolower(trim($validated['email']));
         $updatePayload = [
             'name' => trim($validated['name']),
@@ -2046,14 +2090,53 @@ class PlatformConsoleController extends Controller
             $updatePayload['password'] = Hash::make($validated['password']);
         }
 
-        $platformDb->table('platform_users')->where('id', $id)->update($updatePayload);
+        $result = $platformDb->transaction(function () use ($platformDb, $id, $validated, $updatePayload, $normalizedEmail, $passwordChanged, $request) {
+            $target = $platformDb->table('platform_users')
+                ->where('id', $id)
+                ->whereNull('deleted_at')
+                ->whereIn('role', ['super_admin', 'platform_admin', 'platform_finance', 'platform_support', 'support'])
+                ->lockForUpdate()
+                ->first();
 
-        $credentialsOrRoleChanged = $normalizedEmail !== strtolower((string) $target->email)
-            || $passwordChanged
-            || $validated['role'] !== (string) $target->role;
+            if (!$target) {
+                return ['error' => 'not_found'];
+            }
 
-        if ($validated['status'] !== 'active' || ($credentialsOrRoleChanged && (int) $request->user()->id !== $id)) {
-            $platformDb->table('platform_personal_access_tokens')->where('tokenable_id', $id)->delete();
+            if ($target->role === 'super_admin' && ($validated['role'] !== 'super_admin' || $validated['status'] !== 'active')) {
+                if (!$this->hasOtherActiveSuperAdminLocked($platformDb, $id)) {
+                    return ['error' => 'last_super_admin'];
+                }
+            }
+
+            $platformDb->table('platform_users')->where('id', $id)->update($updatePayload);
+
+            $credentialsOrRoleChanged = $normalizedEmail !== strtolower((string) $target->email)
+                || $passwordChanged
+                || $validated['role'] !== (string) $target->role;
+
+            if ($validated['status'] !== 'active' || ($credentialsOrRoleChanged && (int) $request->user()->id !== $id)) {
+                $platformDb->table('platform_personal_access_tokens')->where('tokenable_id', $id)->delete();
+            }
+
+            return ['error' => null];
+        });
+
+        if ($result['error'] === 'not_found') {
+            return ApiResponse::error(
+                title: 'Operator Tidak Ditemukan',
+                message: 'Anggota tim platform tidak ditemukan.',
+                statusCode: Response::HTTP_NOT_FOUND,
+                errorCode: 'ERR_PLATFORM_STAFF_NOT_FOUND'
+            );
+        }
+
+        if ($result['error'] === 'last_super_admin') {
+            return ApiResponse::error(
+                title: 'Aksi Ditolak',
+                message: 'Minimal harus ada satu Super Admin aktif di platform.',
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: 'ERR_LAST_SUPER_ADMIN'
+            );
         }
 
         $this->recordPlatformActivity(
@@ -2073,22 +2156,6 @@ class PlatformConsoleController extends Controller
             return $err;
         }
 
-        $platformDb = DB::connection('platform');
-        $target = $platformDb->table('platform_users')
-            ->where('id', $id)
-            ->whereNull('deleted_at')
-            ->whereIn('role', ['super_admin', 'platform_admin', 'platform_finance', 'platform_support', 'support'])
-            ->first();
-
-        if (!$target) {
-            return ApiResponse::error(
-                title: 'Operator Tidak Ditemukan',
-                message: 'Anggota tim platform tidak ditemukan.',
-                statusCode: Response::HTTP_NOT_FOUND,
-                errorCode: 'ERR_PLATFORM_STAFF_NOT_FOUND'
-            );
-        }
-
         if ((int) $request->user()->id === $id) {
             return ApiResponse::error(
                 title: 'Aksi Ditolak',
@@ -2098,30 +2165,55 @@ class PlatformConsoleController extends Controller
             );
         }
 
-        if ($target->role === 'super_admin') {
-            $otherSuperAdmins = $platformDb->table('platform_users')
+        $platformDb = DB::connection('platform');
+        $result = $platformDb->transaction(function () use ($platformDb, $id) {
+            $target = $platformDb->table('platform_users')
+                ->where('id', $id)
                 ->whereNull('deleted_at')
-                ->where('role', 'super_admin')
-                ->where('is_active', true)
-                ->where('id', '!=', $id)
-                ->count();
-            if ($otherSuperAdmins === 0) {
-                return ApiResponse::error(
-                    title: 'Aksi Ditolak',
-                    message: 'Tidak dapat menghapus satu-satunya Super Admin aktif di platform.',
-                    statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
-                    errorCode: 'ERR_LAST_SUPER_ADMIN'
-                );
+                ->whereIn('role', ['super_admin', 'platform_admin', 'platform_finance', 'platform_support', 'support'])
+                ->lockForUpdate()
+                ->first();
+
+            if (!$target) {
+                return ['error' => 'not_found'];
             }
+
+            if ($target->role === 'super_admin' && !$this->hasOtherActiveSuperAdminLocked($platformDb, $id)) {
+                return ['error' => 'last_super_admin'];
+            }
+
+            // Nonaktifkan akun operator platform & cabut token (jangan hard-delete agar audit_logs tetap utuh)
+            $platformDb->table('platform_personal_access_tokens')->where('tokenable_id', $id)->delete();
+            $platformDb->table('platform_users')->where('id', $id)->update([
+                'is_active' => false,
+                'updated_at' => now(),
+            ]);
+
+            return [
+                'error' => null,
+                'target' => $target,
+            ];
+        });
+
+        if ($result['error'] === 'not_found') {
+            return ApiResponse::error(
+                title: 'Operator Tidak Ditemukan',
+                message: 'Anggota tim platform tidak ditemukan.',
+                statusCode: Response::HTTP_NOT_FOUND,
+                errorCode: 'ERR_PLATFORM_STAFF_NOT_FOUND'
+            );
         }
 
-        // Nonaktifkan akun operator platform & cabut token (jangan hard-delete agar audit_logs tetap utuh)
-        $platformDb->table('platform_personal_access_tokens')->where('tokenable_id', $id)->delete();
-        $platformDb->table('platform_users')->where('id', $id)->update([
-            'is_active' => false,
-            'updated_at' => now(),
-        ]);
+        if ($result['error'] === 'last_super_admin') {
+            return ApiResponse::error(
+                title: 'Aksi Ditolak',
+                message: 'Tidak dapat menghapus satu-satunya Super Admin aktif di platform.',
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: 'ERR_LAST_SUPER_ADMIN'
+            );
+        }
 
+        $target = $result['target'];
         $this->recordPlatformActivity(
             $request,
             'PLATFORM_STAFF_DEACTIVATED',
@@ -2131,6 +2223,17 @@ class PlatformConsoleController extends Controller
         );
 
         return ApiResponse::success(['deleted' => true, 'deactivated' => true, 'status' => 'inactive'], 'Operator platform berhasil dinonaktifkan.');
+    }
+
+    private function hasOtherActiveSuperAdminLocked($platformDb, int $excludeId): bool
+    {
+        return $platformDb->table('platform_users')
+            ->whereNull('deleted_at')
+            ->where('role', 'super_admin')
+            ->where('is_active', true)
+            ->where('id', '!=', $excludeId)
+            ->lockForUpdate()
+            ->exists();
     }
 
     public function health(Request $request): JsonResponse

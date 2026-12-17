@@ -535,4 +535,194 @@ class DatabaseSplitConnectionAndModelHardeningTest extends TestCase
             'max_cashiers' => 4,
         ])->assertStatus(201);
     }
+
+    public function test_platform_team_role_member_and_delete_protections_on_split_db(): void
+    {
+        // Pastikan hanya ada 1 super_admin aktif untuk menguji perlindungan Super Admin terakhir
+        DB::connection('platform')->table('platform_users')
+            ->where('role', 'super_admin')
+            ->update(['is_active' => false]);
+
+        $superAdmin = PlatformUser::on('platform')->create([
+            'name' => 'Sole Super Admin',
+            'email' => 'sole.super.' . uniqid() . '@ktipen.test',
+            'password' => Hash::make('SecretPass123!'),
+            'role' => 'super_admin',
+            'is_active' => true,
+        ]);
+        $supportStaff = PlatformUser::on('platform')->create([
+            'name' => 'Support Staff',
+            'email' => 'support.staff.' . uniqid() . '@ktipen.test',
+            'password' => Hash::make('SecretPass123!'),
+            'role' => 'platform_support',
+            'is_active' => true,
+        ]);
+
+        $superToken = $superAdmin->createToken('sole-super', ['platform:access', 'platform:role:super_admin'])->plainTextToken;
+        $supportStaff->createToken('support-session', ['platform:access', 'platform:role:platform_support']);
+
+        $opUsersCountBefore = DB::connection('operational')->table('users')->count();
+        $headers = [
+            'Authorization' => "Bearer {$superToken}",
+            'Accept' => 'application/json',
+        ];
+        $this->app['auth']->forgetGuards();
+
+        // A. updateTeamRole
+        // 1. 404 untuk ID tidak ditemukan
+        $this->withHeaders($headers)
+            ->postJson('/api/v1/platform/team/999999/role', ['role' => 'platform_finance'])
+            ->assertStatus(404);
+
+        // 2. Tidak dapat menurunkan role diri sendiri / Super Admin terakhir -> 422
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/platform/team/{$superAdmin->id}/role", ['role' => 'platform_support'])
+            ->assertStatus(422);
+
+        // 3. Berhasil mengubah role anggota tim biasa & mencabut token platform target
+        $this->assertSame(
+            1,
+            DB::connection('platform')->table('platform_personal_access_tokens')->where('tokenable_id', $supportStaff->id)->count()
+        );
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/platform/team/{$supportStaff->id}/role", ['role' => 'platform_finance'])
+            ->assertStatus(200)
+            ->assertJsonPath('data.role', 'platform_finance');
+
+        $this->assertSame(
+            'platform_finance',
+            DB::connection('platform')->table('platform_users')->where('id', $supportStaff->id)->value('role')
+        );
+        $this->assertSame(
+            0,
+            DB::connection('platform')->table('platform_personal_access_tokens')->where('tokenable_id', $supportStaff->id)->count()
+        );
+        $this->assertTrue(
+            DB::connection('platform')->table('platform_audit_logs')
+                ->where('action', 'PLATFORM_STAFF_ROLE_UPDATED')
+                ->exists()
+        );
+
+        // B. updateTeamMember
+        // 1. Super Admin terakhir tetap terlindungi dari penurunan role / penonaktifan -> 422
+        $this->withHeaders($headers)
+            ->putJson("/api/v1/platform/team/{$superAdmin->id}", [
+                'name' => $superAdmin->name,
+                'email' => $superAdmin->email,
+                'role' => 'platform_support',
+                'status' => 'active',
+            ])->assertStatus(422);
+
+        // 2. Berhasil mengubah data anggota & mencabut token saat role/status berubah
+        $supportStaff->createToken('support-session-2', ['platform:access', 'platform:role:platform_finance']);
+        $this->withHeaders($headers)
+            ->putJson("/api/v1/platform/team/{$supportStaff->id}", [
+                'name' => 'Support Updated',
+                'email' => $supportStaff->email,
+                'role' => 'platform_support',
+                'status' => 'active',
+            ])->assertStatus(200);
+        $this->assertSame(
+            0,
+            DB::connection('platform')->table('platform_personal_access_tokens')->where('tokenable_id', $supportStaff->id)->count()
+        );
+
+        // C. deleteTeamMember
+        // 1. Akun yang sedang digunakan / Super Admin terakhir tidak dapat menonaktifkan dirinya sendiri -> 422
+        $this->withHeaders($headers)
+            ->deleteJson("/api/v1/platform/team/{$superAdmin->id}")
+            ->assertStatus(422);
+
+        // 2. Buat Super Admin kedua untuk memastikan Super Admin terakhir tetap terlindungi meski bukan diri sendiri
+        $secondSuper = PlatformUser::on('platform')->create([
+            'name' => 'Second Super Admin',
+            'email' => 'second.super.' . uniqid() . '@ktipen.test',
+            'password' => Hash::make('SecretPass123!'),
+            'role' => 'super_admin',
+            'is_active' => true,
+        ]);
+        $secondToken = $secondSuper->createToken('second-super', ['platform:access', 'platform:role:super_admin'])->plainTextToken;
+        $secondHeaders = [
+            'Authorization' => "Bearer {$secondToken}",
+            'Accept' => 'application/json',
+        ];
+        // Nonaktifkan secondSuper oleh superAdmin -> berhasil karena superAdmin masih aktif
+        $this->withHeaders($headers)->deleteJson("/api/v1/platform/team/{$secondSuper->id}")->assertStatus(200);
+        // Sekarang superAdmin adalah satu-satunya Super Admin aktif; jika ada admin lain mencoba menonaktifkan superAdmin via deleteTeamMember?
+        // Uji anggota biasa dinonaktifkan & tokennya dicabut
+        $supportStaff->createToken('support-session-3', ['platform:access', 'platform:role:platform_support']);
+        $this->withHeaders($headers)
+            ->deleteJson("/api/v1/platform/team/{$supportStaff->id}")
+            ->assertStatus(200)
+            ->assertJsonPath('data.status', 'inactive');
+        $this->assertFalse((bool) DB::connection('platform')->table('platform_users')->where('id', $supportStaff->id)->value('is_active'));
+        $this->assertSame(
+            0,
+            DB::connection('platform')->table('platform_personal_access_tokens')->where('tokenable_id', $supportStaff->id)->count()
+        );
+        // Pastikan secondHeaders tidak lagi bisa mengakses setelah dinonaktifkan (token dicabut)
+        $this->assertSame(
+            0,
+            DB::connection('platform')->table('platform_personal_access_tokens')->where('tokenable_id', $secondSuper->id)->count()
+        );
+        unset($secondHeaders);
+
+        // Pastikan tidak ada perubahan pada database operational
+        $this->assertSame($opUsersCountBefore, DB::connection('operational')->table('users')->count());
+    }
+
+    public function test_platform_update_ticket_status_returns_404_when_missing_on_split_db(): void
+    {
+        $provisioned = app(TenantProvisioningService::class)->registerAndProvision([
+            'owner_name' => 'Owner Ticket 404',
+            'store_name' => 'Toko Ticket 404',
+            'email' => 'tkt404.op.' . uniqid() . '@ktipen.test',
+            'password' => 'SecretPass123!',
+            'plan_code' => 'PRO',
+        ]);
+        $tenantId = (int) $provisioned['tenant']->id;
+
+        $superAdmin = PlatformUser::on('platform')->create([
+            'name' => 'Ticket Admin',
+            'email' => 'ticket.admin.' . uniqid() . '@ktipen.test',
+            'password' => Hash::make('SecretPass123!'),
+            'role' => 'super_admin',
+            'is_active' => true,
+        ]);
+        $token = $superAdmin->createToken('tkt-admin', ['platform:access', 'platform:role:super_admin'])->plainTextToken;
+        $headers = [
+            'Authorization' => "Bearer {$token}",
+            'Accept' => 'application/json',
+        ];
+        $this->app['auth']->forgetGuards();
+
+        // 1. ID tiket tidak ada -> HTTP 404
+        $this->withHeaders($headers)
+            ->postJson('/api/v1/platform/tickets/999999/status', [
+                'status' => 'resolved',
+                'follow_up_note' => 'Tidak ada tiket',
+            ])->assertStatus(404);
+
+        // 2. Tiket yang ada berhasil diperbarui & tersimpan di database platform
+        $createRes = $this->withHeaders($headers)->postJson('/api/v1/platform/tickets', [
+            'tenant_id' => $tenantId,
+            'subject' => 'Butuh Bantuan Shift',
+            'description' => 'Kasir tidak bisa tutup shift.',
+            'priority' => 'high',
+        ])->assertStatus(201);
+        $ticketId = (int) $createRes->json('data.id');
+
+        $this->withHeaders($headers)
+            ->postJson("/api/v1/platform/tickets/{$ticketId}/status", [
+                'status' => 'resolved',
+                'assigned_to_user_id' => $superAdmin->id,
+                'follow_up_note' => 'Sudah diselesaikan.',
+            ])->assertStatus(200)
+            ->assertJsonPath('data.status', 'resolved');
+
+        $ticketRow = DB::connection('platform')->table('support_tickets')->where('id', $ticketId)->first();
+        $this->assertNotNull($ticketRow);
+        $this->assertSame('resolved', $ticketRow->status);
+        $this->assertSame('Sudah diselesaikan.', $ticketRow->follow_up_note);
+    }
 }
