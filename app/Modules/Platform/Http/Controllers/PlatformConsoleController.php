@@ -11,6 +11,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -70,7 +71,7 @@ class PlatformConsoleController extends Controller
             return $err;
         }
 
-        $tenant = DB::table('tenants')->where('id', $id)->first();
+        $tenant = DB::connection('platform')->table('tenants')->where('id', $id)->first();
         if (!$tenant) {
             return ApiResponse::error(
                 title: 'Tenant Tidak Ditemukan',
@@ -106,32 +107,45 @@ class PlatformConsoleController extends Controller
             return $err;
         }
 
-        $totalTenants = DB::table('tenants')->count();
-        $activeTenants = DB::table('tenants')->where('status', 'active')->count();
-        $suspendedTenants = DB::table('tenants')->where('status', 'suspended')->count();
-        $trialTenants = DB::table('tenant_subscriptions')->where('status', 'trial')->distinct('tenant_id')->count('tenant_id');
-        $totalUsers = DB::table('users')->count();
-        $totalTransactions = DB::table('sales')->count();
-        $totalGmv = (float) DB::table('sales')->sum('grand_total');
+        $platformDb = DB::connection('platform');
+        $operationalDb = DB::connection('operational');
 
-        $estimatedMrr = (float) DB::table('tenant_subscriptions as ts')
+        $totalTenants = $platformDb->table('tenants')->whereNull('deleted_at')->count();
+        $activeTenants = $platformDb->table('tenants')->whereNull('deleted_at')->where('status', 'active')->count();
+        $suspendedTenants = $platformDb->table('tenants')->whereNull('deleted_at')->where('status', 'suspended')->count();
+        $trialTenants = $platformDb->table('tenant_subscriptions')->where('status', 'trial')->distinct('tenant_id')->count('tenant_id');
+        $totalUsers = $operationalDb->table('users')->count();
+        $totalTransactions = $operationalDb->table('sales')->count();
+        $totalGmv = (float) $operationalDb->table('sales')->sum('grand_total');
+
+        $estimatedMrr = (float) $platformDb->table('tenant_subscriptions as ts')
             ->join('subscription_plans as sp', 'sp.id', '=', 'ts.subscription_plan_id')
             ->where('ts.status', 'active')
             ->sum(DB::raw("CASE WHEN ts.billing_cycle = 'yearly' THEN sp.price_yearly / 12 ELSE sp.price_monthly END"));
 
-        $tenantsWithProducts = DB::table('products')->distinct('tenant_id')->count('tenant_id');
-        $tenantsWithSales = DB::table('sales')->distinct('tenant_id')->count('tenant_id');
-        $tenantsWithBranches = DB::table('branches')->distinct('tenant_id')->count('tenant_id');
+        $tenantsWithProducts = $operationalDb->table('products')->distinct('tenant_id')->count('tenant_id');
+        $tenantsWithSales = $operationalDb->table('sales')->distinct('tenant_id')->count('tenant_id');
+        $tenantsWithBranches = $operationalDb->table('branches')->distinct('tenant_id')->count('tenant_id');
 
-        $planDistribution = DB::table('subscription_plans as sp')
+        $planDistribution = $platformDb->table('subscription_plans as sp')
             ->leftJoin('tenant_subscriptions as ts', 'ts.subscription_plan_id', '=', 'sp.id')
             ->select('sp.id', 'sp.code', 'sp.name', DB::raw('COUNT(ts.id) as tenants_count'))
             ->groupBy('sp.id', 'sp.code', 'sp.name')
             ->get();
 
-        $recentTenants = DB::table('tenants as t')
-            ->leftJoin('users as u', 'u.id', '=', 't.owner_user_id')
-            ->select('t.id', 't.name', 't.slug', 't.business_code', 't.email', 't.phone', 't.status', 't.created_at', 'u.name as owner_name')
+        $recentTenants = $platformDb->table('tenants as t')
+            ->whereNull('t.deleted_at')
+            ->select(
+                't.id',
+                't.name',
+                't.slug',
+                't.tenant_code as business_code',
+                't.owner_email as email',
+                't.owner_phone as phone',
+                't.status',
+                't.created_at',
+                't.owner_name'
+            )
             ->orderByDesc('t.id')
             ->limit(5)
             ->get();
@@ -248,7 +262,7 @@ class PlatformConsoleController extends Controller
             return $err;
         }
 
-        $tenant = DB::table('tenants')->where('id', $id)->first();
+        $tenant = DB::connection('platform')->table('tenants')->where('id', $id)->first();
         if (!$tenant) {
             return ApiResponse::error(
                 title: 'Tenant Tidak Ditemukan',
@@ -299,7 +313,7 @@ class PlatformConsoleController extends Controller
             return $err;
         }
 
-        $tenant = DB::table('tenants')->where('id', $id)->first();
+        $tenant = DB::connection('platform')->table('tenants')->where('id', $id)->first();
         if (!$tenant) {
             return ApiResponse::error(
                 title: 'Tenant Tidak Ditemukan',
@@ -507,7 +521,8 @@ class PlatformConsoleController extends Controller
         ]);
 
         $code = strtoupper(trim($validated['code']));
-        if (DB::table('subscription_plans')->where('code', $code)->exists()) {
+        $platformDb = DB::connection('platform');
+        if ($platformDb->table('subscription_plans')->where('code', $code)->exists()) {
             return ApiResponse::error(
                 title: 'Kode Paket Sudah Ada',
                 message: "Kode paket {$code} sudah terdaftar.",
@@ -524,34 +539,28 @@ class PlatformConsoleController extends Controller
         $yearlyTier = collect($tiers)->firstWhere('months', 12);
         $computedYearly = $validated['price_yearly'] ?? ($yearlyTier['final_price'] ?? ($validated['price_monthly'] * 10));
 
-        $planId = DB::table('subscription_plans')->insertGetId([
+        $limits = [
+            'max_branches' => (int) $validated['max_branches'],
+            'max_warehouses' => (int) ($validated['max_warehouses'] ?? $validated['max_branches']),
+            'max_cashiers' => (int) $validated['max_cashiers'],
+            'max_products' => (int) ($validated['max_products'] ?? 0),
+            'trial_days' => (int) ($validated['trial_days'] ?? 14),
+            'grace_period_days' => (int) ($validated['grace_period_days'] ?? TenantEntitlementService::DEFAULT_GRACE_PERIOD_DAYS),
+            'billing_tiers' => $tiers,
+            'features' => !empty($validated['features']) ? array_values($validated['features']) : [],
+        ];
+
+        $planId = $platformDb->table('subscription_plans')->insertGetId([
             'code' => $code,
             'name' => $validated['name'],
             'description' => $validated['description'] ?? '',
             'price_monthly' => $validated['price_monthly'],
             'price_yearly' => $computedYearly,
+            'limits' => json_encode($limits),
             'is_active' => $validated['is_active'] ?? true,
             'created_at' => now(),
             'updated_at' => now(),
         ]);
-
-        $this->upsertEntitlement($planId, 'max_branches', (string) $validated['max_branches']);
-        $this->upsertEntitlement(
-            $planId,
-            'max_warehouses',
-            (string) ($validated['max_warehouses'] ?? $validated['max_branches'])
-        );
-        $this->upsertEntitlement($planId, 'max_cashiers', (string) $validated['max_cashiers']);
-        $this->upsertEntitlement($planId, 'max_products', (string) ($validated['max_products'] ?? 0));
-        $this->upsertEntitlement($planId, 'trial_days', (string) ($validated['trial_days'] ?? 14));
-        $this->upsertEntitlement($planId, 'grace_period_days', (string) ($validated['grace_period_days'] ?? TenantEntitlementService::DEFAULT_GRACE_PERIOD_DAYS));
-        $this->upsertEntitlement($planId, 'billing_tiers', $this->encodeCompactTiers($tiers));
-        if (!empty($validated['features'])) {
-            $this->upsertEntitlement($planId, 'features', json_encode(array_values($validated['features'])));
-        }
-        if (isset($validated['module_ids'])) {
-            $this->syncPlanModules($planId, $validated['module_ids']);
-        }
 
         $this->recordPlatformActivity(
             $request,
@@ -799,19 +808,27 @@ class PlatformConsoleController extends Controller
             return $err;
         }
 
-        $rows = DB::table('system_notifications')
-            ->where('category', 'system')
-            ->where('source_type', 'platform_broadcast')
-            ->orderByDesc('id')
-            ->limit(50)
-            ->get()
+        $raw = DB::connection('platform')
+            ->table('platform_settings')
+            ->where('setting_key', 'platform_announcements')
+            ->value('setting_value');
+
+        $items = is_string($raw) && $raw !== '' ? json_decode($raw, true) : [];
+        if (!is_array($items)) {
+            $items = [];
+        }
+
+        $rows = collect($items)
+            ->sortByDesc('id')
+            ->take(50)
+            ->values()
             ->map(fn ($r) => [
-                'id' => (int) $r->id,
-                'title' => $r->title,
-                'message' => $r->body,
-                'level' => in_array($r->action_url, ['info', 'warning', 'urgent'], true) ? $r->action_url : 'info',
-                'is_active' => $r->delivery_status === 'sent',
-                'created_at' => $r->created_at,
+                'id' => (int) ($r['id'] ?? 0),
+                'title' => (string) ($r['title'] ?? ''),
+                'message' => (string) ($r['message'] ?? ''),
+                'level' => in_array($r['level'] ?? 'info', ['info', 'warning', 'urgent'], true) ? $r['level'] : 'info',
+                'is_active' => (bool) ($r['is_active'] ?? true),
+                'created_at' => $r['created_at'] ?? null,
             ]);
 
         return ApiResponse::success($rows, 'Daftar pengumuman sistem global.');
@@ -829,40 +846,47 @@ class PlatformConsoleController extends Controller
             'level' => ['required', 'in:info,warning,urgent'],
         ]);
 
-        $id = DB::table('system_notifications')->insertGetId([
-            'tenant_id' => 1,
-            'user_id' => $request->user()->id,
-            'template_id' => null,
+        $platformDb = DB::connection('platform');
+        $raw = $platformDb->table('platform_settings')
+            ->where('setting_key', 'platform_announcements')
+            ->value('setting_value');
+        $items = is_string($raw) && $raw !== '' ? json_decode($raw, true) : [];
+        if (!is_array($items)) {
+            $items = [];
+        }
+
+        $nextId = empty($items) ? 1 : (max(array_map(fn ($item) => (int) ($item['id'] ?? 0), $items)) + 1);
+        $now = now()->toDateTimeString();
+        $newItem = [
+            'id' => $nextId,
             'title' => $validated['title'],
-            'body' => $validated['message'],
-            'category' => 'system',
-            'channel' => 'in_app',
-            'action_url' => $validated['level'],
-            'source_type' => 'platform_broadcast',
-            'source_id' => null,
-            'is_read' => false,
-            'delivery_status' => 'sent',
-            'sent_at' => now(),
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+            'message' => $validated['message'],
+            'level' => $validated['level'],
+            'is_active' => true,
+            'created_at' => $now,
+        ];
+        $items[] = $newItem;
+
+        $platformDb->table('platform_settings')->updateOrInsert(
+            ['setting_key' => 'platform_announcements'],
+            [
+                'setting_value' => json_encode(array_values($items)),
+                'value_type' => 'json',
+                'updated_by_platform_user_id' => $request->user()?->id,
+                'updated_at' => now(),
+                'created_at' => now(),
+            ]
+        );
 
         $this->recordPlatformActivity(
             $request,
             'ANNOUNCEMENT_PUBLISHED',
             "Mempublikasikan pengumuman global \"{$validated['title']}\" (level: {$validated['level']}).",
-            'SystemNotification',
-            $id
+            'PlatformAnnouncement',
+            $nextId
         );
 
-        return ApiResponse::success([
-            'id' => $id,
-            'title' => $validated['title'],
-            'message' => $validated['message'],
-            'level' => $validated['level'],
-            'is_active' => true,
-            'created_at' => now()->toDateTimeString(),
-        ], 'Pengumuman global berhasil dipublikasikan.', Response::HTTP_CREATED);
+        return ApiResponse::success($newItem, 'Pengumuman global berhasil dipublikasikan.', Response::HTTP_CREATED);
     }
 
     public function toggleAnnouncement(Request $request, int $id): JsonResponse
@@ -871,13 +895,24 @@ class PlatformConsoleController extends Controller
             return $err;
         }
 
-        $row = DB::table('system_notifications')
-            ->where('id', $id)
-            ->where('category', 'system')
-            ->where('source_type', 'platform_broadcast')
-            ->first();
+        $platformDb = DB::connection('platform');
+        $raw = $platformDb->table('platform_settings')
+            ->where('setting_key', 'platform_announcements')
+            ->value('setting_value');
+        $items = is_string($raw) && $raw !== '' ? json_decode($raw, true) : [];
+        if (!is_array($items)) {
+            $items = [];
+        }
 
-        if (!$row) {
+        $foundIndex = null;
+        foreach ($items as $idx => $item) {
+            if ((int) ($item['id'] ?? 0) === $id) {
+                $foundIndex = $idx;
+                break;
+            }
+        }
+
+        if ($foundIndex === null) {
             return ApiResponse::error(
                 title: 'Pengumuman Tidak Ditemukan',
                 message: "Pengumuman ID {$id} tidak ditemukan.",
@@ -886,23 +921,29 @@ class PlatformConsoleController extends Controller
             );
         }
 
-        $newStatus = $row->delivery_status === 'sent' ? 'pending' : 'sent';
-        DB::table('system_notifications')->where('id', $id)->update([
-            'delivery_status' => $newStatus,
-            'updated_at' => now(),
-        ]);
+        $newActive = !((bool) ($items[$foundIndex]['is_active'] ?? true));
+        $items[$foundIndex]['is_active'] = $newActive;
+        $title = (string) ($items[$foundIndex]['title'] ?? '');
+
+        $platformDb->table('platform_settings')
+            ->where('setting_key', 'platform_announcements')
+            ->update([
+                'setting_value' => json_encode(array_values($items)),
+                'updated_by_platform_user_id' => $request->user()?->id,
+                'updated_at' => now(),
+            ]);
 
         $this->recordPlatformActivity(
             $request,
             'ANNOUNCEMENT_TOGGLED',
-            "Mengubah status tayang pengumuman \"{$row->title}\" menjadi " . ($newStatus === 'sent' ? 'aktif' : 'non-aktif') . '.',
-            'SystemNotification',
+            "Mengubah status tayang pengumuman \"{$title}\" menjadi " . ($newActive ? 'aktif' : 'non-aktif') . '.',
+            'PlatformAnnouncement',
             $id
         );
 
         return ApiResponse::success([
             'id' => $id,
-            'is_active' => $newStatus === 'sent',
+            'is_active' => $newActive,
         ], 'Status pengumuman diperbarui.');
     }
 
@@ -1216,7 +1257,7 @@ class PlatformConsoleController extends Controller
             return $err;
         }
 
-        $tenant = DB::table('tenants')->where('id', $id)->first();
+        $tenant = DB::connection('platform')->table('tenants')->where('id', $id)->first();
         if (!$tenant) {
             return ApiResponse::error(
                 title: 'Tenant Tidak Ditemukan',
@@ -1361,7 +1402,7 @@ class PlatformConsoleController extends Controller
             return $err;
         }
 
-        $tenant = DB::table('tenants')->where('id', $id)->first();
+        $tenant = DB::connection('platform')->table('tenants')->where('id', $id)->first();
         $module = DB::table('modules')->where('id', $moduleId)->first();
         if (!$tenant || !$module) {
             return ApiResponse::error(
@@ -1410,7 +1451,7 @@ class PlatformConsoleController extends Controller
             return $err;
         }
 
-        $tenant = DB::table('tenants')->where('id', $id)->first();
+        $tenant = DB::connection('platform')->table('tenants')->where('id', $id)->first();
         if (!$tenant) {
             return ApiResponse::error(
                 title: 'Tenant Tidak Ditemukan',
@@ -1587,43 +1628,39 @@ class PlatformConsoleController extends Controller
             return $err;
         }
 
-        $rows = DB::table('system_notifications as n')
-            ->leftJoin('tenants as t', 't.id', '=', 'n.tenant_id')
-            ->leftJoin('users as pic', 'pic.id', '=', 'n.source_id')
-            ->where('n.category', 'system')
-            ->where('n.source_type', 'support_ticket')
-            ->orderByDesc('n.id')
+        $rows = DB::connection('platform')->table('support_tickets as st')
+            ->leftJoin('tenants as t', 't.id', '=', 'st.tenant_id')
+            ->leftJoin('platform_users as pic', 'pic.id', '=', 'st.assigned_to_platform_user_id')
+            ->orderByDesc('st.id')
             ->limit(100)
             ->get([
-                'n.id',
-                'n.tenant_id',
+                'st.id',
+                'st.ticket_code',
+                'st.tenant_id',
                 't.name as tenant_name',
-                't.business_code',
-                'n.title',
-                'n.body',
-                'n.action_url',
-                'n.delivery_status',
-                'n.source_id',
-                'pic.name as assigned_to_name',
-                'n.error_message as follow_up_note',
-                'n.created_at',
+                't.tenant_code as business_code',
+                'st.subject',
+                'st.description',
+                'st.priority',
+                'st.status',
+                'st.assigned_to_platform_user_id',
+                'st.assigned_to_name',
+                'pic.name as pic_name',
+                'st.follow_up_note',
+                'st.created_at',
             ])
             ->map(fn ($r) => [
                 'id' => (int) $r->id,
-                'ticket_code' => 'TKT-' . str_pad((string) $r->id, 4, '0', STR_PAD_LEFT),
-                'tenant_id' => (int) $r->tenant_id,
+                'ticket_code' => $r->ticket_code ?: ('TKT-' . str_pad((string) $r->id, 4, '0', STR_PAD_LEFT)),
+                'tenant_id' => $r->tenant_id ? (int) $r->tenant_id : 0,
                 'tenant_name' => $r->tenant_name ?: 'Umum',
                 'business_code' => $r->business_code ?: '-',
-                'subject' => $r->title,
-                'description' => $r->body,
-                'priority' => in_array($r->action_url, ['low', 'normal', 'high'], true) ? $r->action_url : 'normal',
-                'status' => match ($r->delivery_status) {
-                    'delivered' => 'resolved',
-                    'sent' => 'in_progress',
-                    default => 'open',
-                },
-                'assigned_to_user_id' => $r->source_id ? (int) $r->source_id : null,
-                'assigned_to_name' => $r->assigned_to_name ?: 'Belum Ditugaskan',
+                'subject' => $r->subject,
+                'description' => $r->description,
+                'priority' => in_array($r->priority, ['low', 'normal', 'high'], true) ? $r->priority : 'normal',
+                'status' => $r->status ?: 'open',
+                'assigned_to_user_id' => $r->assigned_to_platform_user_id ? (int) $r->assigned_to_platform_user_id : null,
+                'assigned_to_name' => $r->pic_name ?: ($r->assigned_to_name ?: 'Belum Ditugaskan'),
                 'follow_up_note' => $r->follow_up_note ?: '',
                 'created_at' => $r->created_at,
             ]);
@@ -1638,27 +1675,31 @@ class PlatformConsoleController extends Controller
         }
 
         $validated = $request->validate([
-            'tenant_id' => ['required', 'integer', 'exists:tenants,id'],
+            'tenant_id' => ['required', 'integer', 'exists:platform.tenants,id'],
             'subject' => ['required', 'string', 'max:150'],
             'description' => ['required', 'string', 'max:1000'],
             'priority' => ['required', 'in:low,normal,high'],
-            'assigned_to_user_id' => ['nullable', 'integer', 'exists:users,id'],
+            'assigned_to_user_id' => ['nullable', 'integer', 'exists:platform.platform_users,id'],
         ]);
 
-        $id = DB::table('system_notifications')->insertGetId([
+        $platformDb = DB::connection('platform');
+        $assignedId = $validated['assigned_to_user_id'] ?? null;
+        $assignedName = $assignedId
+            ? $platformDb->table('platform_users')->where('id', $assignedId)->value('name')
+            : null;
+        $ticketCode = 'TKT-' . strtoupper(Str::random(6));
+
+        $id = $platformDb->table('support_tickets')->insertGetId([
             'tenant_id' => $validated['tenant_id'],
-            'user_id' => $request->user()->id,
-            'template_id' => null,
-            'title' => $validated['subject'],
-            'body' => $validated['description'],
-            'category' => 'system',
-            'channel' => 'in_app',
-            'action_url' => $validated['priority'],
-            'source_type' => 'support_ticket',
-            'source_id' => $validated['assigned_to_user_id'] ?? null,
-            'is_read' => false,
-            'delivery_status' => 'pending',
-            'sent_at' => now(),
+            'created_by_user_id' => $request->user()?->id,
+            'creator_name' => $request->user()?->name,
+            'ticket_code' => $ticketCode,
+            'subject' => $validated['subject'],
+            'description' => $validated['description'],
+            'priority' => $validated['priority'],
+            'status' => 'open',
+            'assigned_to_platform_user_id' => $assignedId,
+            'assigned_to_name' => $assignedName,
             'created_at' => now(),
             'updated_at' => now(),
         ]);
@@ -1666,13 +1707,16 @@ class PlatformConsoleController extends Controller
         $this->recordPlatformActivity(
             $request,
             'SUPPORT_TICKET_CREATED',
-            "Membuka tiket bantuan TKT-{$id}: \"{$validated['subject']}\".",
-            'SystemNotification',
+            "Membuka tiket bantuan {$ticketCode}: \"{$validated['subject']}\".",
+            'SupportTicket',
             $id,
             ['tenant_id' => (int) $validated['tenant_id']]
         );
 
-        return ApiResponse::success(['id' => $id], 'Tiket bantuan berhasil dicatat.', Response::HTTP_CREATED);
+        return ApiResponse::success([
+            'id' => $id,
+            'ticket_code' => $ticketCode,
+        ], 'Tiket bantuan berhasil dicatat.', Response::HTTP_CREATED);
     }
 
     public function updateTicketStatus(Request $request, int $id): JsonResponse
@@ -1683,32 +1727,28 @@ class PlatformConsoleController extends Controller
 
         $validated = $request->validate([
             'status' => ['required', 'in:open,in_progress,resolved'],
-            'assigned_to_user_id' => ['nullable', 'integer', 'exists:users,id'],
+            'assigned_to_user_id' => ['nullable', 'integer', 'exists:platform.platform_users,id'],
             'follow_up_note' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $mapped = match ($validated['status']) {
-            'resolved' => 'delivered',
-            'in_progress' => 'sent',
-            default => 'pending',
-        };
-
+        $platformDb = DB::connection('platform');
         $update = [
-            'delivery_status' => $mapped,
-            'is_read' => true,
-            'read_at' => now(),
+            'status' => $validated['status'],
             'updated_at' => now(),
         ];
         if (array_key_exists('assigned_to_user_id', $validated)) {
-            $update['source_id'] = $validated['assigned_to_user_id'];
+            $assignedId = $validated['assigned_to_user_id'];
+            $update['assigned_to_platform_user_id'] = $assignedId;
+            $update['assigned_to_name'] = $assignedId
+                ? $platformDb->table('platform_users')->where('id', $assignedId)->value('name')
+                : null;
         }
         if (array_key_exists('follow_up_note', $validated)) {
-            $update['error_message'] = $validated['follow_up_note'];
+            $update['follow_up_note'] = $validated['follow_up_note'];
         }
 
-        DB::table('system_notifications')
+        $platformDb->table('support_tickets')
             ->where('id', $id)
-            ->where('source_type', 'support_ticket')
             ->update($update);
 
         return ApiResponse::success(['status' => $validated['status']], 'Status & tindak lanjut tiket diperbarui.');
@@ -1864,10 +1904,20 @@ class PlatformConsoleController extends Controller
             return $err;
         }
 
-        $staff = DB::table('users')
-            ->whereIn('role', ['super_admin', 'platform_finance', 'platform_support'])
+        $staff = DB::connection('platform')->table('platform_users')
+            ->whereNull('deleted_at')
+            ->whereIn('role', ['super_admin', 'platform_admin', 'platform_finance', 'platform_support', 'support'])
             ->orderBy('id')
-            ->get(['id', 'name', 'email', 'phone', 'role', 'status', 'created_at']);
+            ->get(['id', 'name', 'email', 'role', 'is_active', 'created_at'])
+            ->map(fn ($u) => [
+                'id' => (int) $u->id,
+                'name' => $u->name,
+                'email' => $u->email,
+                'phone' => null,
+                'role' => $u->role,
+                'status' => $u->is_active ? 'active' : 'inactive',
+                'created_at' => $u->created_at,
+            ]);
 
         return ApiResponse::success($staff, 'Daftar tim internal platform.');
     }
@@ -1880,19 +1930,18 @@ class PlatformConsoleController extends Controller
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:120'],
-            'email' => ['required', 'email', 'max:150', 'unique:users,email'],
+            'email' => ['required', 'email', 'max:150', 'unique:platform.platform_users,email'],
             'phone' => ['nullable', 'string', 'max:30'],
             'password' => ['required', 'string', 'min:8', 'max:64'],
             'role' => ['required', 'in:super_admin,platform_finance,platform_support'],
         ]);
 
-        $id = DB::table('users')->insertGetId([
+        $id = DB::connection('platform')->table('platform_users')->insertGetId([
             'name' => trim($validated['name']),
             'email' => strtolower(trim($validated['email'])),
-            'phone' => isset($validated['phone']) && trim((string) $validated['phone']) !== '' ? trim((string) $validated['phone']) : null,
             'password' => Hash::make($validated['password']),
             'role' => $validated['role'],
-            'status' => 'active',
+            'is_active' => true,
             'created_at' => now(),
             'updated_at' => now(),
         ]);
@@ -1901,7 +1950,7 @@ class PlatformConsoleController extends Controller
             $request,
             'PLATFORM_STAFF_ADDED',
             "Menambahkan staf internal platform \"{$validated['name']}\" dengan peran {$validated['role']}.",
-            'User',
+            'PlatformUser',
             $id
         );
 
@@ -1918,7 +1967,7 @@ class PlatformConsoleController extends Controller
             'role' => ['required', 'in:super_admin,platform_finance,platform_support'],
         ]);
 
-        DB::table('users')->where('id', $id)->update([
+        DB::connection('platform')->table('platform_users')->where('id', $id)->update([
             'role' => $validated['role'],
             'updated_at' => now(),
         ]);
@@ -1932,9 +1981,11 @@ class PlatformConsoleController extends Controller
             return $err;
         }
 
-        $target = DB::table('users')
+        $platformDb = DB::connection('platform');
+        $target = $platformDb->table('platform_users')
             ->where('id', $id)
-            ->whereIn('role', ['super_admin', 'platform_finance', 'platform_support'])
+            ->whereNull('deleted_at')
+            ->whereIn('role', ['super_admin', 'platform_admin', 'platform_finance', 'platform_support', 'support'])
             ->first();
 
         if (!$target) {
@@ -1948,7 +1999,7 @@ class PlatformConsoleController extends Controller
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:120'],
-            'email' => ['required', 'email', 'max:150', 'unique:users,email,' . $id],
+            'email' => ['required', 'email', 'max:150', 'unique:platform.platform_users,email,' . $id],
             'phone' => ['nullable', 'string', 'max:30'],
             'role' => ['required', 'in:super_admin,platform_finance,platform_support'],
             'status' => ['required', 'in:active,inactive'],
@@ -1965,9 +2016,10 @@ class PlatformConsoleController extends Controller
         }
 
         if ($target->role === 'super_admin' && ($validated['role'] !== 'super_admin' || $validated['status'] !== 'active')) {
-            $otherSuperAdmins = DB::table('users')
+            $otherSuperAdmins = $platformDb->table('platform_users')
+                ->whereNull('deleted_at')
                 ->where('role', 'super_admin')
-                ->where('status', 'active')
+                ->where('is_active', true)
                 ->where('id', '!=', $id)
                 ->count();
             if ($otherSuperAdmins === 0) {
@@ -1984,9 +2036,8 @@ class PlatformConsoleController extends Controller
         $updatePayload = [
             'name' => trim($validated['name']),
             'email' => $normalizedEmail,
-            'phone' => isset($validated['phone']) && trim((string) $validated['phone']) !== '' ? trim((string) $validated['phone']) : null,
             'role' => $validated['role'],
-            'status' => $validated['status'],
+            'is_active' => $validated['status'] === 'active',
             'updated_at' => now(),
         ];
 
@@ -1995,21 +2046,21 @@ class PlatformConsoleController extends Controller
             $updatePayload['password'] = Hash::make($validated['password']);
         }
 
-        DB::table('users')->where('id', $id)->update($updatePayload);
+        $platformDb->table('platform_users')->where('id', $id)->update($updatePayload);
 
         $credentialsOrRoleChanged = $normalizedEmail !== strtolower((string) $target->email)
             || $passwordChanged
             || $validated['role'] !== (string) $target->role;
 
         if ($validated['status'] !== 'active' || ($credentialsOrRoleChanged && (int) $request->user()->id !== $id)) {
-            DB::table('personal_access_tokens')->where('tokenable_id', $id)->delete();
+            $platformDb->table('platform_personal_access_tokens')->where('tokenable_id', $id)->delete();
         }
 
         $this->recordPlatformActivity(
             $request,
             'PLATFORM_STAFF_UPDATED',
             "Memperbarui operator platform \"{$updatePayload['name']}\" (Peran: {$validated['role']}, Status: {$validated['status']}).",
-            'User',
+            'PlatformUser',
             $id
         );
 
@@ -2022,9 +2073,11 @@ class PlatformConsoleController extends Controller
             return $err;
         }
 
-        $target = DB::table('users')
+        $platformDb = DB::connection('platform');
+        $target = $platformDb->table('platform_users')
             ->where('id', $id)
-            ->whereIn('role', ['super_admin', 'platform_finance', 'platform_support'])
+            ->whereNull('deleted_at')
+            ->whereIn('role', ['super_admin', 'platform_admin', 'platform_finance', 'platform_support', 'support'])
             ->first();
 
         if (!$target) {
@@ -2046,9 +2099,10 @@ class PlatformConsoleController extends Controller
         }
 
         if ($target->role === 'super_admin') {
-            $otherSuperAdmins = DB::table('users')
+            $otherSuperAdmins = $platformDb->table('platform_users')
+                ->whereNull('deleted_at')
                 ->where('role', 'super_admin')
-                ->where('status', 'active')
+                ->where('is_active', true)
                 ->where('id', '!=', $id)
                 ->count();
             if ($otherSuperAdmins === 0) {
@@ -2061,10 +2115,10 @@ class PlatformConsoleController extends Controller
             }
         }
 
-        // Nonaktifkan akun operator platform & cabut token (jangan hard-delete agar audit_logs & verified_by_user_id tetap utuh — BF-INT-001)
-        DB::table('personal_access_tokens')->where('tokenable_id', $id)->delete();
-        DB::table('users')->where('id', $id)->update([
-            'status' => 'inactive',
+        // Nonaktifkan akun operator platform & cabut token (jangan hard-delete agar audit_logs tetap utuh)
+        $platformDb->table('platform_personal_access_tokens')->where('tokenable_id', $id)->delete();
+        $platformDb->table('platform_users')->where('id', $id)->update([
+            'is_active' => false,
             'updated_at' => now(),
         ]);
 
@@ -2072,7 +2126,7 @@ class PlatformConsoleController extends Controller
             $request,
             'PLATFORM_STAFF_DEACTIVATED',
             "Menonaktifkan operator platform \"{$target->name}\" ({$target->email}).",
-            'User',
+            'PlatformUser',
             $id
         );
 
@@ -2086,14 +2140,23 @@ class PlatformConsoleController extends Controller
         }
 
         $start = microtime(true);
-        DB::select('SELECT 1');
+        DB::connection('platform')->select('SELECT 1');
+        DB::connection('operational')->select('SELECT 1');
         $dbLatencyMs = round((microtime(true) - $start) * 1000, 2);
 
-        $pendingJobs = DB::table('jobs')->count();
-        $failedJobs = DB::table('failed_jobs')
-            ->orderByDesc('id')
-            ->limit(20)
-            ->get(['id', 'uuid', 'connection', 'queue', 'failed_at', 'exception']);
+        $pendingJobs = Schema::connection('operational')->hasTable('jobs')
+            ? DB::connection('operational')->table('jobs')->count()
+            : 0;
+        $hasFailedJobs = Schema::connection('operational')->hasTable('failed_jobs');
+        $failedJobsCount = $hasFailedJobs
+            ? DB::connection('operational')->table('failed_jobs')->count()
+            : 0;
+        $failedJobs = $hasFailedJobs
+            ? DB::connection('operational')->table('failed_jobs')
+                ->orderByDesc('id')
+                ->limit(20)
+                ->get(['id', 'uuid', 'connection', 'queue', 'failed_at', 'exception'])
+            : collect();
 
         return ApiResponse::success([
             'db_status' => 'healthy',
@@ -2102,7 +2165,7 @@ class PlatformConsoleController extends Controller
             'laravel_version' => app()->version(),
             'app_env' => config('app.env'),
             'pending_jobs_count' => $pendingJobs,
-            'failed_jobs_count' => DB::table('failed_jobs')->count(),
+            'failed_jobs_count' => $failedJobsCount,
             'failed_jobs' => $failedJobs->map(fn ($j) => [
                 'id' => $j->id,
                 'uuid' => $j->uuid,

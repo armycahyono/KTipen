@@ -549,7 +549,7 @@ class StoreSettingsController
 
         return ApiResponse::success([
             'request_id' => $id,
-            'ticket_code' => 'TKT-' . str_pad((string) $id, 4, '0', STR_PAD_LEFT),
+            'ticket_code' => $ticketCode,
         ], 'Permintaan perpanjangan/upgrade paket berhasil dikirim ke Tim Platform SalamPOS.', Response::HTTP_CREATED);
     }
 

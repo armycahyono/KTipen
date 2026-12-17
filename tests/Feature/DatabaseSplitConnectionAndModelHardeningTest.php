@@ -261,7 +261,7 @@ class DatabaseSplitConnectionAndModelHardeningTest extends TestCase
             ->value('id');
 
         // 1. Tenant mengajukan permintaan upgrade paket -> membuat support_ticket di platform + operational_audit_logs
-        $this->withHeaders([
+        $subReqResponse = $this->withHeaders([
             'Authorization' => "Bearer {$ownerToken}",
             'X-Tenant-Id' => (string) $tenantId,
             'X-Branch-Id' => (string) $branchId,
@@ -272,8 +272,15 @@ class DatabaseSplitConnectionAndModelHardeningTest extends TestCase
             'notes' => 'Upgrade tahunan Phase 4C',
         ])->assertStatus(201);
 
-        $this->assertTrue(
-            DB::connection('platform')->table('support_tickets')->where('tenant_id', $tenantId)->exists()
+        $ticketRecord = DB::connection('platform')->table('support_tickets')
+            ->where('tenant_id', $tenantId)
+            ->orderByDesc('id')
+            ->first();
+        $this->assertNotNull($ticketRecord);
+        $this->assertSame(
+            $ticketRecord->ticket_code,
+            $subReqResponse->json('data.ticket_code'),
+            'ticket_code pada respons API harus identik dengan yang tersimpan di support_tickets.'
         );
         $this->assertTrue(
             DB::connection('operational')->table('operational_audit_logs')
@@ -357,5 +364,175 @@ class DatabaseSplitConnectionAndModelHardeningTest extends TestCase
         $this->assertTrue(
             DB::connection('platform')->table('tenant_subscriptions')->where('tenant_id', $tenantId)->exists()
         );
+    }
+
+    public function test_platform_admin_can_create_and_update_tenant_subscription_on_split_db(): void
+    {
+        $provisioned = app(TenantProvisioningService::class)->registerAndProvision([
+            'owner_name' => 'Owner Sub Test',
+            'store_name' => 'Toko Sub Test',
+            'email' => 'sub.op.' . uniqid() . '@ktipen.test',
+            'password' => 'SecretPass123!',
+            'plan_code' => 'FREE',
+            'start_trial' => false,
+        ]);
+        $tenantId = (int) $provisioned['tenant']->id;
+        $branchCountBefore = DB::connection('operational')->table('branches')->where('tenant_id', $tenantId)->count();
+        $userCountBefore = DB::connection('operational')->table('users')->count();
+
+        // Hapus subscription awal untuk menguji skenario tenant belum memiliki subscription
+        DB::connection('platform')->table('tenant_subscriptions')->where('tenant_id', $tenantId)->delete();
+
+        $platformUser = PlatformUser::on('platform')->create([
+            'name' => 'Super Admin Sub',
+            'email' => 'super.sub.' . uniqid() . '@ktipen.test',
+            'password' => Hash::make('SecretPass123!'),
+            'role' => 'super_admin',
+            'is_active' => true,
+        ]);
+        $platToken = $platformUser->createToken('super-sub', ['platform:access', 'platform:role:super_admin'])->plainTextToken;
+
+        $proPlanId = (int) DB::connection('platform')->table('subscription_plans')->where('code', 'PRO')->value('id');
+        $businessPlanId = (int) DB::connection('platform')->table('subscription_plans')->where('code', 'BUSINESS')->value('id');
+
+        $entitlementService = app(\App\Modules\SaaS\Application\Services\TenantEntitlementService::class);
+        $entitlementService->forgetCache($tenantId);
+
+        // Skenario 1: Membuat subscription ketika tenant belum memiliki subscription (status = trial)
+        $this->app['auth']->forgetGuards();
+        $this->withHeaders([
+            'Authorization' => "Bearer {$platToken}",
+            'Accept' => 'application/json',
+        ])->postJson("/api/v1/platform/tenants/{$tenantId}/subscription", [
+            'subscription_plan_id' => $proPlanId,
+            'status' => 'trial',
+            'duration_months' => 1,
+            'notes' => 'Aktivasi trial dari konsol',
+        ])->assertStatus(200);
+
+        $createdSub = DB::connection('platform')->table('tenant_subscriptions')
+            ->where('tenant_id', $tenantId)
+            ->first();
+        $this->assertNotNull($createdSub);
+        $this->assertSame($proPlanId, (int) $createdSub->subscription_plan_id);
+        $this->assertSame('trial', $createdSub->status);
+        $this->assertNotNull($createdSub->starts_at);
+        $this->assertNotNull($createdSub->ends_at);
+        $this->assertNotNull($createdSub->trial_ends_at);
+
+        // Hangatkan cache entitlement agar perubahan berikutnya terverifikasi membatalkan cache
+        $cachedBeforeUpdate = $entitlementService->getEffectiveEntitlements($tenantId);
+        $this->assertSame('PRO', $cachedBeforeUpdate['plan_code'] ?? null);
+
+        // Skenario 2: Memperbarui subscription yang sudah ada (status = active -> BUSINESS)
+        $this->withHeaders([
+            'Authorization' => "Bearer {$platToken}",
+            'Accept' => 'application/json',
+        ])->postJson("/api/v1/platform/tenants/{$tenantId}/subscription", [
+            'subscription_plan_id' => $businessPlanId,
+            'status' => 'active',
+            'duration_months' => 12,
+            'notes' => 'Upgrade ke BUSINESS tahunan',
+        ])->assertStatus(200);
+
+        $updatedSub = DB::connection('platform')->table('tenant_subscriptions')
+            ->where('id', $createdSub->id)
+            ->first();
+        $this->assertNotNull($updatedSub);
+        $this->assertSame($businessPlanId, (int) $updatedSub->subscription_plan_id);
+        $this->assertSame('active', $updatedSub->status);
+        $this->assertNotNull($updatedSub->starts_at);
+        $this->assertNotNull($updatedSub->ends_at);
+        $this->assertSame($createdSub->trial_ends_at, $updatedSub->trial_ends_at);
+
+        // Pastikan cache entitlement ter-invalidate sehingga membaca paket BUSINESS terbaru
+        $cachedAfterUpdate = $entitlementService->getEffectiveEntitlements($tenantId);
+        $this->assertSame('BUSINESS', $cachedAfterUpdate['plan_code'] ?? null);
+
+        // Pastikan data operasional tidak berubah akibat pembaruan subscription
+        $this->assertSame($branchCountBefore, DB::connection('operational')->table('branches')->where('tenant_id', $tenantId)->count());
+        $this->assertSame($userCountBefore, DB::connection('operational')->table('users')->count());
+    }
+
+    public function test_platform_console_endpoints_work_on_split_db(): void
+    {
+        $provisioned = app(TenantProvisioningService::class)->registerAndProvision([
+            'owner_name' => 'Owner Console',
+            'store_name' => 'Toko Console',
+            'email' => 'console.op.' . uniqid() . '@ktipen.test',
+            'password' => 'SecretPass123!',
+            'plan_code' => 'PRO',
+        ]);
+        $tenantId = (int) $provisioned['tenant']->id;
+
+        $superAdmin = PlatformUser::on('platform')->create([
+            'name' => 'Super Admin Console',
+            'email' => 'super.console.' . uniqid() . '@ktipen.test',
+            'password' => Hash::make('SecretPass123!'),
+            'role' => 'super_admin',
+            'is_active' => true,
+        ]);
+        $token = $superAdmin->createToken('super-console', ['platform:access', 'platform:role:super_admin'])->plainTextToken;
+        $headers = [
+            'Authorization' => "Bearer {$token}",
+            'Accept' => 'application/json',
+        ];
+
+        $this->app['auth']->forgetGuards();
+
+        // Overview & Health
+        $this->withHeaders($headers)->getJson('/api/v1/platform/overview')->assertStatus(200);
+        $this->withHeaders($headers)->getJson('/api/v1/platform/health')->assertStatus(200);
+
+        // Tickets (support_tickets on platform DB)
+        $ticketCreate = $this->withHeaders($headers)->postJson('/api/v1/platform/tickets', [
+            'tenant_id' => $tenantId,
+            'subject' => 'Kendala Printer Kasir',
+            'description' => 'Butuh panduan koneksi printer 58mm.',
+            'priority' => 'normal',
+            'assigned_to_user_id' => $superAdmin->id,
+        ])->assertStatus(201);
+        $ticketId = (int) $ticketCreate->json('data.id');
+        $this->withHeaders($headers)->getJson('/api/v1/platform/tickets')
+            ->assertStatus(200)
+            ->assertJsonFragment(['id' => $ticketId]);
+        $this->withHeaders($headers)->postJson("/api/v1/platform/tickets/{$ticketId}/status", [
+            'status' => 'in_progress',
+            'follow_up_note' => 'Sedang dicek tim support.',
+        ])->assertStatus(200);
+
+        // Announcements (platform_settings on platform DB)
+        $annCreate = $this->withHeaders($headers)->postJson('/api/v1/platform/announcements', [
+            'title' => 'Pemeliharaan Terjadwal',
+            'message' => 'Maintenance sistem pukul 23:00 WIB.',
+            'level' => 'info',
+        ])->assertStatus(201);
+        $annId = (int) $annCreate->json('data.id');
+        $this->withHeaders($headers)->getJson('/api/v1/platform/announcements')
+            ->assertStatus(200)
+            ->assertJsonFragment(['id' => $annId]);
+        $this->withHeaders($headers)->postJson("/api/v1/platform/announcements/{$annId}/toggle")
+            ->assertStatus(200)
+            ->assertJsonPath('data.is_active', false);
+
+        // Team (platform_users on platform DB)
+        $this->withHeaders($headers)->getJson('/api/v1/platform/team')
+            ->assertStatus(200)
+            ->assertJsonFragment(['email' => $superAdmin->email]);
+        $this->withHeaders($headers)->postJson('/api/v1/platform/team', [
+            'name' => 'Support Baru',
+            'email' => 'support.new.' . uniqid() . '@ktipen.test',
+            'password' => 'SecretPass123!',
+            'role' => 'platform_support',
+        ])->assertStatus(201);
+
+        // Store Plan (subscription_plans on platform DB)
+        $this->withHeaders($headers)->postJson('/api/v1/platform/plans', [
+            'code' => 'CUSTOM_' . strtoupper(substr(uniqid(), -4)),
+            'name' => 'Custom Plan',
+            'price_monthly' => 99000,
+            'max_branches' => 2,
+            'max_cashiers' => 4,
+        ])->assertStatus(201);
     }
 }
