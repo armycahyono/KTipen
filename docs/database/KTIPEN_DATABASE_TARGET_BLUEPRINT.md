@@ -61,7 +61,7 @@ Total keseluruhan tabel aktif pada blueprint ini adalah **66 tabel** (`11 Platfo
 1. **Tenant Isolation:** Setiap tabel operasional bisnis wajib memiliki `tenant_id` dan indeks komposit yang diawali `tenant_id`. Seluruh kueri wajib menyaring `tenant_id` aktif.
 2. **Proteksi Data Historis:** Master data yang sudah memiliki transaksi (`branches`, `warehouses`, `products`, `product_variants`, `customers`, `suppliers`) menggunakan `softDeletes()` + validasi aplikasi agar tidak terhapus fisik dan merusak riwayat `sales` atau `inventory_transactions`.
 3. **Model Connection Explicitness:** Seluruh model Eloquent di `app/Modules/` wajib mendefinisikan `protected $connection = 'operational';` atau `protected $connection = 'platform';` secara eksplisit.
-4. **Satu Jalur Migration Resmi:** Hanya `database/migrations/platform` dan `database/migrations/operational` yang menjadi sumber skema resmi. Artefak migration SalamPOS di root `database/migrations/` dan `app/Modules/*/Database/Migrations/` diarsipkan agar `php artisan migrate` tidak berisiko konflik.
+4. **Satu Jalur Migration Resmi:** Hanya `database/migrations/platform` dan `database/migrations/operational` yang menjadi sumber skema resmi. Artefak migration SalamPOS di root `database/migrations/` telah diarsipkan ke `database/legacy_migrations_archive/root/`, sedangkan migration di `app/Modules/*/Database/Migrations/` tidak dimuat oleh provider KTipen dan masih dipertahankan sebagai referensi historis hingga audit ketergantungan modul selesai pada fase berikutnya.
 
 ---
 
