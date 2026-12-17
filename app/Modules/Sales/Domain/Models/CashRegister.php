@@ -10,6 +10,8 @@ class CashRegister extends Model
 {
     use BelongsToTenant, SoftDeletes;
 
+    protected $connection = 'operational';
+
     protected $table = 'cash_registers';
 
     protected $fillable = [

@@ -11,6 +11,8 @@ class Branch extends Model
 {
     use BelongsToTenant;
 
+    protected $connection = 'operational';
+
     protected $table = 'branches';
 
     protected $fillable = [

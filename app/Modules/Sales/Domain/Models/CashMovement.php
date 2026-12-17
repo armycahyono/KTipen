@@ -11,6 +11,8 @@ class CashMovement extends Model
 {
     use BelongsToTenant;
 
+    protected $connection = 'operational';
+
     protected $table = 'cash_movements';
 
     protected $fillable = [

@@ -43,8 +43,17 @@
         ],
         "post-create-project-cmd": [
             "@php artisan key:generate --ansi",
-            "@php -r \"file_exists('database/database.sqlite') || touch('database/database.sqlite');\"",
-            "@php artisan migrate --ansi"
+            "@migrate:all"
+        ],
+        "migrate:platform": [
+            "@php artisan migrate --database=platform --path=database/migrations/platform --ansi"
+        ],
+        "migrate:operational": [
+            "@php artisan migrate --database=operational --path=database/migrations/operational --ansi"
+        ],
+        "migrate:all": [
+            "@migrate:platform",
+            "@migrate:operational"
         ]
     },
     "extra": {

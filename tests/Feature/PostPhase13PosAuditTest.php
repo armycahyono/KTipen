@@ -284,6 +284,12 @@ class PostPhase13PosAuditTest extends TestCase
 
         // Tenant B creates a table; Tenant A cannot use Tenant B's table_id (422)
         auth()->forgetGuards();
+        $this->withHeaders($headersB)->putJson('/api/v1/saas/store-settings/pos', [
+            'enable_table_management' => true,
+            'enable_dine_in_takeaway' => true,
+            'enable_multi_unit' => false,
+            'recipient_mode' => 'optional',
+        ])->assertStatus(200);
         $tableB = $this->withHeaders($headersB)->postJson('/api/v1/pos/tables', [
             'branch_id' => $branchB,
             'table_number' => 'B-99',

@@ -12,6 +12,8 @@ class Warehouse extends Model
 {
     use BelongsToTenant;
 
+    protected $connection = 'operational';
+
     protected $table = 'warehouses';
 
     protected $fillable = [

@@ -11,6 +11,8 @@ class GoodsReceiptItem extends Model
 {
     use BelongsToTenant;
 
+    protected $connection = 'operational';
+
     protected $table = 'goods_receipt_items';
 
     protected $fillable = [

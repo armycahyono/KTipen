@@ -12,6 +12,8 @@ class GoodsReceipt extends Model
 {
     use BelongsToTenant, SoftDeletes;
 
+    protected $connection = 'operational';
+
     protected $table = 'goods_receipts';
 
     protected $fillable = [
