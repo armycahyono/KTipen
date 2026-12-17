@@ -22,8 +22,10 @@ use App\Modules\Sales\Domain\Models\CashMovement;
 use App\Modules\Sales\Domain\Models\CashRegister;
 use App\Modules\Sales\Domain\Models\Sale;
 use App\Modules\Sales\Domain\Models\SaleItem;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
 class DatabaseSplitConnectionAndModelHardeningTest extends TestCase
@@ -173,5 +175,69 @@ class DatabaseSplitConnectionAndModelHardeningTest extends TestCase
             ->where('action', 'PHASE4B_PLATFORM_CHECK')
             ->exists();
         $this->assertTrue($platLogExists);
+    }
+
+    public function test_platform_audit_logger_records_platform_user_id_only_for_platform_admin(): void
+    {
+        $provisioned = app(TenantProvisioningService::class)->registerAndProvision([
+            'owner_name' => 'Owner Audit',
+            'store_name' => 'Toko Audit',
+            'email' => 'audit.op.' . uniqid() . '@ktipen.test',
+            'password' => 'SecretPass123!',
+            'plan_code' => 'FREE',
+        ]);
+        $tenantId = (int) $provisioned['tenant']->id;
+        /** @var User $operationalUser */
+        $operationalUser = $provisioned['user'];
+
+        $platformUser = PlatformUser::on('platform')->create([
+            'name' => 'Platform Auditor',
+            'email' => 'plat.audit.' . uniqid() . '@ktipen.test',
+            'password' => Hash::make('SecretPass123!'),
+            'role' => 'super_admin',
+            'is_active' => true,
+        ]);
+
+        // 1. Ketika request berasal dari PlatformUser -> platform_user_id wajib tercatat
+        $platformRequest = Request::create('/api/v1/platform/test', 'POST');
+        $platformRequest->setUserResolver(static fn () => $platformUser);
+
+        TenantAuditLogger::logPlatform(
+            request: $platformRequest,
+            tenantId: $tenantId,
+            action: 'ADMIN_ACTION_TEST',
+            description: 'Aksi oleh administrator platform.',
+            severity: 'important'
+        );
+
+        $adminLog = DB::connection('platform')
+            ->table('platform_audit_logs')
+            ->where('tenant_id', $tenantId)
+            ->where('action', 'ADMIN_ACTION_TEST')
+            ->first();
+        $this->assertNotNull($adminLog);
+        $this->assertSame((int) $platformUser->id, (int) $adminLog->platform_user_id);
+
+        // 2. Ketika request berasal dari User operasional -> platform_user_id wajib NULL (tidak salah dicatat)
+        $operationalRequest = Request::create('/api/v1/saas/test', 'POST');
+        $operationalRequest->setUserResolver(static fn () => $operationalUser);
+
+        TenantAuditLogger::logPlatform(
+            request: $operationalRequest,
+            tenantId: $tenantId,
+            action: 'OP_TRIGGERED_PLATFORM_LOG',
+            description: 'Event platform yang dipicu pengguna operasional.',
+            severity: 'info'
+        );
+
+        $opTriggeredLog = DB::connection('platform')
+            ->table('platform_audit_logs')
+            ->where('tenant_id', $tenantId)
+            ->where('action', 'OP_TRIGGERED_PLATFORM_LOG')
+            ->first();
+        $this->assertNotNull($opTriggeredLog);
+        $this->assertNull($opTriggeredLog->platform_user_id);
+        $decodedNew = json_decode((string) $opTriggeredLog->new_values, true);
+        $this->assertSame((int) $operationalUser->id, (int) ($decodedNew['operational_user_id'] ?? 0));
     }
 }

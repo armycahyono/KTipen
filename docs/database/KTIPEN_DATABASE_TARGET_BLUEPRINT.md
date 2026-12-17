@@ -67,11 +67,14 @@ Total keseluruhan tabel aktif pada blueprint ini adalah **66 tabel** (`11 Platfo
 
 ## 4. Roadmap Penyederhanaan Bertahap (Non-Destruktif)
 
-1. **Phase 4B — Pembersihan Kode & Migration Warisan:**
-   - Arsipkan/hapus migration warisan non-split (`database/migrations/*.php` selain split-DB dan `app/Modules/*/Database/Migrations/`).
-   - Bersihkan service/controller/model lama yang masih mereferensikan tabel yang tidak ada di skema 66 tabel (`saas_invoices`, `stock_counts`, `activity_logs`, `TenantOnboardingService` lama).
-2. **Phase 4C — Hardening Model & Billing Platform:**
-   - Tambahkan `protected $connection = 'operational';` pada 6 model yang belum eksplisit (`Branch`, `Warehouse`, `CashRegister`, `CashMovement`, `GoodsReceipt`, `GoodsReceiptItem`).
-   - Putuskan implementasi `platform_payments` (hubungkan ke `PlatformBillingController` atau hapus jika cukup di `invoices`).
+1. **Phase 4B — Migration Safety, Model Connection Hardening & Audit Logger (Selesai):**
+   - Mengarsipkan 23 migration root warisan ke `database/legacy_migrations_archive/root/` agar jalur migration resmi terisolasi hanya pada `database/migrations/platform/` dan `database/migrations/operational/`.
+   - Menambahkan Composer scripts resmi (`migrate:platform`, `migrate:operational`, `migrate:all`) serta dokumentasi `KTIPEN_DATABASE_INSTALLATION.md` dan `KTIPEN_DATABASE_DELETE_POLICY.md`.
+   - Menambahkan `protected $connection = 'operational';` secara eksplisit pada 6 model yang belum memilikinya (`Branch`, `Warehouse`, `CashRegister`, `CashMovement`, `GoodsReceipt`, `GoodsReceiptItem`).
+   - Menyelaraskan `TenantAuditLogger` dari tabel warisan `activity_logs` ke `operational_audit_logs` dan `platform_audit_logs`.
+2. **Phase 4C — Pembersihan Bertahap Kode Legacy & Evaluasi Billing/FK (Berikutnya):**
+   - Audit lanjutan dan pembersihan bertahap service/controller/model warisan yang masih memiliki referensi (`SubscriptionBillingService`, `PlatformBillingController`, `TenantReportsController`, `StockCount`, `TenantOnboardingService`).
+   - Mengarsipkan `app/Modules/*/Database/Migrations/` setelah ketergantungan modul dipastikan bersih.
+   - Evaluasi implementasi `platform_payments` dan penerapan bertahap `restrictOnDelete()` sesuai `KTIPEN_DATABASE_DELETE_POLICY.md`.
 3. **Phase 5 — Add-On Terpisah (Storefront / KDS):**
    - Bangun modul add-on (seperti Storefront atau Kitchen Display) di atas pondasi `operational_settings` dan entitlement tanpa mengotori tabel Core.
