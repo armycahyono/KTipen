@@ -90,9 +90,9 @@ export const StoreSettingsScreen: React.FC = () => {
     ],
   });
   const [taxSettings, setTaxSettings] = useState<StoreTaxSettings>({
-    tax_enabled: true,
+    tax_enabled: false,
     tax_name: 'PPN',
-    tax_rate: 11,
+    tax_rate: 0,
     tax_inclusive: false,
     rounding_mode: 0,
     rounding_label: 'Pembulatan Kasir',
@@ -1416,9 +1416,14 @@ export const StoreSettingsScreen: React.FC = () => {
 
                     <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-slate-200 hover:border-teal-300 bg-slate-50/50 cursor-pointer">
                       <div>
-                        <div className="text-xs font-bold text-slate-900">Aktifkan Pengelolaan Pesanan Dapur</div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold text-slate-900">Preferensi Pengelolaan Pesanan Dapur</span>
+                          <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-bold">
+                            Segera Hadir
+                          </span>
+                        </div>
                         <div className="text-[11px] text-slate-500">
-                          Menandai transaksi kasir agar dapat diproses dalam alur pesanan dapur.
+                          Menyimpan preferensi kesiapan alur dapur untuk fase berikutnya. Modul antrian &amp; layar dapur belum tersedia pada versi ini.
                         </div>
                       </div>
                       <input

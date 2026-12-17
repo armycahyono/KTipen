@@ -151,9 +151,9 @@ export function getEffectiveStoreInfo() {
 export function getEffectiveTaxConfig() {
   const bundle = getCachedStoreSettings();
   const ts = bundle?.tax_settings;
-  const taxEnabled = ts ? Boolean(ts.tax_enabled) : true;
+  const taxEnabled = ts ? Boolean(ts.tax_enabled) : false;
   const taxName = ts?.tax_name || 'PPN';
-  const taxRate = ts ? Number(ts.tax_rate ?? 0) : 11;
+  const taxRate = ts ? Number(ts.tax_rate ?? 0) : 0;
   const taxInclusive = ts ? Boolean(ts.tax_inclusive) : false;
   const roundingMode = ts ? Number(ts.rounding_mode ?? 0) : 0;
   const roundingLabel = ts?.rounding_label || 'Pembulatan Kasir';

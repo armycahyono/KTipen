@@ -128,6 +128,8 @@ interface PosState {
   posMode: 'standard' | 'quick';
   showProductPhotos: boolean;
   catalogViewMode: 'card' | 'list';
+  enableTableManagement: boolean;
+  enableDineInTakeaway: boolean;
   enableFnbMode: boolean;
   enableMultiUnit: boolean;
   allowNegativeStock: boolean;
@@ -389,8 +391,12 @@ export const usePosStore = create<PosState>((set, get) => ({
     typeof window !== 'undefined' && localStorage.getItem('salampos_catalog_view_mode') === 'list'
       ? 'list'
       : 'card',
+  enableTableManagement: Boolean(getCachedStoreSettings()?.pos_settings?.enable_table_management ?? false),
+  enableDineInTakeaway: Boolean(getCachedStoreSettings()?.pos_settings?.enable_dine_in_takeaway ?? false),
   enableFnbMode:
-    typeof window !== 'undefined' && localStorage.getItem('salampos_enable_fnb_mode') === 'true',
+    Boolean(getCachedStoreSettings()?.pos_settings?.enable_table_management) ||
+    Boolean(getCachedStoreSettings()?.pos_settings?.enable_dine_in_takeaway) ||
+    (typeof window !== 'undefined' && localStorage.getItem('salampos_enable_fnb_mode') === 'true'),
   enableMultiUnit:
     typeof window !== 'undefined' && localStorage.getItem('salampos_enable_multi_unit') === 'true',
   allowNegativeStock: Boolean(getCachedStoreSettings()?.pos_settings?.allow_negative_stock ?? false),
@@ -604,9 +610,20 @@ export const usePosStore = create<PosState>((set, get) => ({
     set({ enableMultiUnit: enabled });
   },
   syncStorePosSettings: (settings) => {
-    const fnbEnabled = Boolean(
-      settings.enable_table_management ?? settings.enable_dine_in_takeaway ?? settings.enable_fnb_mode ?? false
-    );
+    const hasTableManagement =
+      settings.enable_table_management !== undefined
+        ? Boolean(settings.enable_table_management)
+        : Boolean(settings.enable_fnb_mode);
+    const hasDineInTakeaway =
+      settings.enable_dine_in_takeaway !== undefined
+        ? Boolean(settings.enable_dine_in_takeaway)
+        : Boolean(settings.enable_fnb_mode);
+    const fnbEnabled = hasTableManagement || hasDineInTakeaway;
+
+    set({
+      enableTableManagement: hasTableManagement,
+      enableDineInTakeaway: hasDineInTakeaway,
+    });
     get().setEnableFnbMode(fnbEnabled);
     get().setEnableMultiUnit(Boolean(settings.enable_multi_unit));
     get().setRecipientMode(settings.recipient_mode || 'optional');

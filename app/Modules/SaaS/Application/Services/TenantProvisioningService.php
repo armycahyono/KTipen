@@ -313,6 +313,23 @@ class TenantProvisioningService
                     ]
                 );
 
+                $opDb->table('tenant_settings')->updateOrInsert(
+                    ['tenant_id' => $tenant->id, 'setting_key' => 'store_tax_settings'],
+                    [
+                        'setting_value' => json_encode([
+                            'tax_enabled' => false,
+                            'tax_name' => 'PPN',
+                            'tax_rate' => 0,
+                            'tax_inclusive' => false,
+                            'rounding_mode' => 0,
+                            'rounding_label' => 'Pembulatan Kasir',
+                            'rounding_direction' => 'nearest',
+                        ], JSON_UNESCAPED_UNICODE),
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ]
+                );
+
                 return [
                     'user' => $user,
                     'branch' => $branch,

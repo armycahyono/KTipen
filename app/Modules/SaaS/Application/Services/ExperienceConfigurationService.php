@@ -138,10 +138,9 @@ class ExperienceConfigurationService
                 'tagline' => 'Pakaian, sepatu, tas, aksesori, butik, dan distro',
                 'description' => 'Menggambarkan usaha sandang dan aksesori dengan variasi ukuran, warna, atau model. Tidak membatasi penggunaan barcode, multi-satuan, atau jasa.',
                 'examples' => [
-                    'Toko pakaian & distro',
-                    'Toko sepatu & tas',
-                    'Butik & busana muslim',
-                    'Aksesori & kosmetik',
+                    'Pakaian & distro',
+                    'Sepatu & tas',
+                    'Aksesori & butik',
                 ],
                 'characteristics' => [
                     'Umumnya memiliki variasi ukuran, warna, atau tipe pada setiap produk',

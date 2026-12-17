@@ -265,9 +265,6 @@ export const PosCashierScreen: React.FC<PosCashierScreenProps> = ({ headerSlot }
   const canDineInTakeaway = Boolean(
     posSettings?.enable_dine_in_takeaway ?? operationalSettings?.enable_dine_in_takeaway ?? false
   );
-  const canKitchenOrders = Boolean(
-    posSettings?.enable_kitchen_orders ?? operationalSettings?.enable_kitchen_orders ?? false
-  );
   const recipientMode = posSettings?.recipient_mode || operationalSettings?.recipient_mode || 'optional';
   const allowNegativeStock = Boolean(
     posSettings?.allow_negative_stock ?? operationalSettings?.allow_negative_stock ?? false
@@ -770,7 +767,7 @@ export const PosCashierScreen: React.FC<PosCashierScreenProps> = ({ headerSlot }
           )}
         </div>
 
-        {(canDineInTakeaway || canTableManagement || canKitchenOrders) && (
+        {(canDineInTakeaway || canTableManagement) && (
           <div className="flex flex-wrap items-center gap-1.5">
             {canDineInTakeaway && (
               <div className="grid grid-cols-2 bg-white border border-slate-200 rounded-lg p-0.5 text-[11px] font-bold">
@@ -812,11 +809,6 @@ export const PosCashierScreen: React.FC<PosCashierScreenProps> = ({ headerSlot }
                   {selectedTable ? `Meja ${selectedTable.table_number}` : 'Pilih Meja'}
                 </span>
               </button>
-            )}
-            {canKitchenOrders && (
-              <span className="px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold">
-                Pesanan Dapur
-              </span>
             )}
           </div>
         )}

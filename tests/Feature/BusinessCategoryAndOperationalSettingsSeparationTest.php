@@ -106,6 +106,10 @@ class BusinessCategoryAndOperationalSettingsSeparationTest extends TestCase
 
                 $this->assertArrayHasKey('examples', $res->json('data.business_profile'));
                 $this->assertArrayHasKey('characteristics', $res->json('data.business_profile'));
+                if ($cat === 'fashion') {
+                    $examplesJoined = strtolower(implode(' ', $res->json('data.business_profile.examples')));
+                    $this->assertStringNotContainsString('kosmetik', $examplesJoined);
+                }
             }
         }
     }
@@ -185,7 +189,7 @@ class BusinessCategoryAndOperationalSettingsSeparationTest extends TestCase
             ->where('is_cash', true)
             ->value('id');
 
-        // 1. Ketika Dine-In/Takeaway nonaktif, checkout dine_in ditolak (422)
+        // 1. Ketika Dine-In/Takeaway nonaktif, checkout dine_in maupun takeaway ditolak (422), dan order_type invalid ditolak (422)
         $this->withHeaders($headers)
             ->postJson('/api/v1/pos/checkout', [
                 'branch_id' => $branchId,
@@ -198,13 +202,62 @@ class BusinessCategoryAndOperationalSettingsSeparationTest extends TestCase
             ->assertStatus(422)
             ->assertJsonValidationErrors(['order_type']);
 
-        // 2. Ketika Manajemen Meja nonaktif, membuat meja ditolak
+        $this->withHeaders($headers)
+            ->postJson('/api/v1/pos/checkout', [
+                'branch_id' => $branchId,
+                'warehouse_id' => $whId,
+                'cashier_shift_id' => $shiftId,
+                'order_type' => 'takeaway',
+                'items' => [['product_variant_id' => $variantId, 'quantity' => 1, 'unit_price' => 15000]],
+                'payments' => [['payment_method_id' => $pmId, 'amount' => 15000, 'tender_amount' => 15000]],
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['order_type']);
+
+        $this->withHeaders($headers)
+            ->postJson('/api/v1/pos/checkout', [
+                'branch_id' => $branchId,
+                'warehouse_id' => $whId,
+                'cashier_shift_id' => $shiftId,
+                'order_type' => 'invalid_type',
+                'items' => [['product_variant_id' => $variantId, 'quantity' => 1, 'unit_price' => 15000]],
+                'payments' => [['payment_method_id' => $pmId, 'amount' => 15000, 'tender_amount' => 15000]],
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['order_type']);
+
+        // 2. Ketika Manajemen Meja nonaktif, listTables kosong dan create/update/delete meja ditolak
+        $existingTableId = DB::connection('operational')->table('restaurant_tables')->insertGetId([
+            'tenant_id' => $tenantId,
+            'branch_id' => $branchId,
+            'table_number' => 'M-LEGACY',
+            'section' => 'Utama',
+            'capacity' => 4,
+            'status' => 'available',
+            'is_active' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->withHeaders($headers)
+            ->getJson('/api/v1/pos/tables')
+            ->assertStatus(200)
+            ->assertJsonCount(0, 'data');
+
         $this->withHeaders($headers)
             ->postJson('/api/v1/pos/tables', [
                 'branch_id' => $branchId,
                 'table_number' => 'M-01',
                 'capacity' => 4,
             ])
+            ->assertStatus(422);
+
+        $this->withHeaders($headers)
+            ->putJson("/api/v1/pos/tables/{$existingTableId}", ['capacity' => 6])
+            ->assertStatus(422);
+
+        $this->withHeaders($headers)
+            ->deleteJson("/api/v1/pos/tables/{$existingTableId}")
             ->assertStatus(422);
 
         // 3. Aktifkan Dine-In/Takeaway SAJA (tanpa Manajemen Meja) pada kategori 'retail'
@@ -259,6 +312,85 @@ class BusinessCategoryAndOperationalSettingsSeparationTest extends TestCase
             ->assertStatus(200)
             ->assertJsonPath('data.pos_settings.enable_dine_in_takeaway', true)
             ->assertJsonPath('data.pos_settings.enable_table_management', false);
+
+        // 4. Aktifkan Manajemen Meja -> listTables menampilkan meja, nomor meja tak terdaftar ditolak, meja cabang lain ditolak, nomor meja valid berhasil
+        $this->withHeaders($headers)
+            ->putJson('/api/v1/saas/store-settings/pos', [
+                'enable_table_management' => true,
+                'enable_dine_in_takeaway' => true,
+                'enable_kitchen_orders' => false,
+                'enable_multi_unit' => false,
+                'recipient_mode' => 'optional',
+            ])
+            ->assertStatus(200);
+
+        $this->withHeaders($headers)
+            ->getJson('/api/v1/pos/tables')
+            ->assertStatus(200)
+            ->assertJsonCount(1, 'data');
+
+        // Nomor meja tidak terdaftar ditolak 422
+        $this->withHeaders($headers)
+            ->postJson('/api/v1/pos/checkout', [
+                'branch_id' => $branchId,
+                'warehouse_id' => $whId,
+                'cashier_shift_id' => $shiftId,
+                'order_type' => 'dine_in',
+                'table_number' => 'M-TIDAK-ADA',
+                'items' => [['product_variant_id' => $variantId, 'quantity' => 1, 'unit_price' => 15000]],
+                'payments' => [['payment_method_id' => $pmId, 'amount' => 15000, 'tender_amount' => 15000]],
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['table_number']);
+
+        // Meja cabang lain ditolak 422
+        $otherBranchId = DB::connection('operational')->table('branches')->insertGetId([
+            'tenant_id' => $tenantId,
+            'code' => 'BR-02',
+            'name' => 'Cabang Kedua',
+            'status' => 'active',
+            'is_default' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $otherTableId = DB::connection('operational')->table('restaurant_tables')->insertGetId([
+            'tenant_id' => $tenantId,
+            'branch_id' => $otherBranchId,
+            'table_number' => 'M-CABANG2',
+            'section' => 'Utama',
+            'capacity' => 4,
+            'status' => 'available',
+            'is_active' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->withHeaders($headers)
+            ->postJson('/api/v1/pos/checkout', [
+                'branch_id' => $branchId,
+                'warehouse_id' => $whId,
+                'cashier_shift_id' => $shiftId,
+                'order_type' => 'dine_in',
+                'table_id' => $otherTableId,
+                'items' => [['product_variant_id' => $variantId, 'quantity' => 1, 'unit_price' => 15000]],
+                'payments' => [['payment_method_id' => $pmId, 'amount' => 15000, 'tender_amount' => 15000]],
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['table_id']);
+
+        // Nomor meja valid milik cabang ini (tanpa table_id) terikat ke table_id yang benar
+        $validTableRes = $this->withHeaders($headers)
+            ->postJson('/api/v1/pos/checkout', [
+                'branch_id' => $branchId,
+                'warehouse_id' => $whId,
+                'cashier_shift_id' => $shiftId,
+                'order_type' => 'dine_in',
+                'table_number' => 'M-LEGACY',
+                'items' => [['product_variant_id' => $variantId, 'quantity' => 1, 'unit_price' => 15000]],
+                'payments' => [['payment_method_id' => $pmId, 'amount' => 15000, 'tender_amount' => 15000]],
+            ])
+            ->assertStatus(201);
+        $this->assertSame('M-LEGACY', $validTableRes->json('data.table_number'));
     }
 
     public function test_onboarding_fnb_does_not_auto_enable_fnb_settings_or_auto_assign_pb1_tax(): void
@@ -284,17 +416,63 @@ class BusinessCategoryAndOperationalSettingsSeparationTest extends TestCase
         $this->assertFalse($ops['enable_dine_in_takeaway']);
         $this->assertFalse($ops['enable_kitchen_orders']);
 
-        // Pastikan tidak ada konfigurasi pajak PB1 10% atau PPN 11% aktif otomatis berdasarkan kategori
-        $taxRow = DB::connection('operational')->table('tenant_settings')
+        // Pastikan konfigurasi pajak awal tersimpan nonaktif dan dapat dibaca kembali via store-settings
+        $token = (string) $res->json('data.token');
+        $branchId = (int) $res->json('data.branch.id');
+        $headers = $this->headers($token, $tenantId, $branchId);
+
+        $this->withHeaders($headers)
+            ->getJson('/api/v1/saas/store-settings')
+            ->assertStatus(200)
+            ->assertJsonPath('data.tax_settings.tax_enabled', false)
+            ->assertJsonPath('data.tax_settings.tax_rate', 0);
+
+        // Tenant mengaktifkan pajak 10% secara mandiri dan checkout mengikuti konfigurasi tersebut
+        $this->withHeaders($headers)
+            ->putJson('/api/v1/saas/store-settings/tax', [
+                'tax_enabled' => true,
+                'tax_name' => 'PB1',
+                'tax_rate' => 10,
+                'tax_inclusive' => false,
+                'rounding_mode' => 0,
+            ])
+            ->assertStatus(200)
+            ->assertJsonPath('data.tax_enabled', true)
+            ->assertJsonPath('data.tax_rate', 10);
+
+        $whId = (int) $res->json('data.warehouse.id');
+        $unitId = DB::connection('operational')->table('units')->where('tenant_id', $tenantId)->value('id');
+        $prodRes = $this->withHeaders($headers)->postJson('/api/v1/products', [
+            'product_name' => 'Es Kopi',
+            'product_type' => 'goods',
+            'base_unit_id' => $unitId,
+            'selling_price' => 20000,
+            'cost_price' => 10000,
+            'opening_stock_qty' => 10,
+            'opening_stock_warehouse_id' => $whId,
+        ])->assertStatus(201);
+        $variantId = (int) $prodRes->json('data.variants.0.id');
+
+        $shiftId = (int) $this->withHeaders($headers)->postJson('/api/v1/shifts/open', [
+            'branch_id' => $branchId,
+            'opening_cash' => 50000,
+        ])->assertStatus(201)->json('data.id');
+
+        $pmId = (int) DB::connection('operational')->table('payment_methods')
             ->where('tenant_id', $tenantId)
-            ->where('setting_key', 'store_tax_settings')
-            ->first();
-        if ($taxRow && !empty($taxRow->setting_value)) {
-            $taxDecoded = json_decode((string) $taxRow->setting_value, true);
-            $this->assertFalse((bool) ($taxDecoded['tax_enabled'] ?? false));
-        } else {
-            $this->assertNull($taxRow);
-        }
+            ->where('is_cash', true)
+            ->value('id');
+
+        $checkoutRes = $this->withHeaders($headers)->postJson('/api/v1/pos/checkout', [
+            'branch_id' => $branchId,
+            'warehouse_id' => $whId,
+            'cashier_shift_id' => $shiftId,
+            'items' => [['product_variant_id' => $variantId, 'quantity' => 1, 'unit_price' => 20000]],
+            'payments' => [['payment_method_id' => $pmId, 'amount' => 22000, 'tender_amount' => 22000]],
+        ])->assertStatus(201);
+
+        $this->assertSame(2000.0, (float) $checkoutRes->json('data.tax_amount'));
+        $this->assertSame(22000.0, (float) $checkoutRes->json('data.grand_total'));
     }
 
     public function test_services_category_can_create_goods_and_services_with_barcode_variants_and_multi_unit_and_preserves_data_on_category_change(): void

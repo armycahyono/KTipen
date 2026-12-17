@@ -155,6 +155,10 @@ class PosCheckoutService
 
     public function listTables(int $tenantId, array $allowedBranchIds, ?int $branchId = null): Collection
     {
+        $posSettings = app(ExperienceConfigurationService::class)->getTenantOperationalSettings($tenantId);
+        if (!$posSettings['enable_table_management']) {
+            return collect();
+        }
         if (empty($allowedBranchIds)) {
             return collect();
         }
@@ -632,9 +636,15 @@ class PosCheckoutService
                     }
 
                     // Validasi order_type & meja berdasarkan Operational Settings mandiri
-                    $resolvedOrderType = in_array(($payload['order_type'] ?? 'pos'), ['pos', 'dine_in', 'takeaway'], true)
-                        ? ($payload['order_type'] ?? 'pos')
+                    $rawOrderType = isset($payload['order_type']) && trim((string) $payload['order_type']) !== ''
+                        ? trim((string) $payload['order_type'])
                         : 'pos';
+                    if (!in_array($rawOrderType, ['pos', 'dine_in', 'takeaway'], true)) {
+                        throw ValidationException::withMessages([
+                            'order_type' => ['Jenis pesanan tidak valid.'],
+                        ]);
+                    }
+                    $resolvedOrderType = $rawOrderType;
                     $resolvedTableId = !empty($payload['table_id']) ? (int) $payload['table_id'] : null;
                     $resolvedTableNumber = isset($payload['table_number']) && trim((string) $payload['table_number']) !== ''
                         ? trim((string) $payload['table_number'])
@@ -665,6 +675,26 @@ class PosCheckoutService
                                 'table_id' => ['Meja tidak ditemukan, nonaktif, atau bukan milik cabang ini.'],
                             ]);
                         }
+                        if ($resolvedTableNumber !== null && strcasecmp($resolvedTableNumber, (string) $tableRow->table_number) !== 0) {
+                            throw ValidationException::withMessages([
+                                'table_number' => ['Nomor meja tidak sesuai dengan meja yang dipilih.'],
+                            ]);
+                        }
+                        $resolvedTableNumber = $tableRow->table_number;
+                    } elseif ($resolvedTableNumber !== null) {
+                        $tableRow = DB::connection('operational')
+                            ->table('restaurant_tables')
+                            ->where('tenant_id', $tenantId)
+                            ->where('branch_id', $branchId)
+                            ->where('table_number', $resolvedTableNumber)
+                            ->where('is_active', true)
+                            ->first();
+                        if (!$tableRow) {
+                            throw ValidationException::withMessages([
+                                'table_number' => ['Nomor meja tidak ditemukan, nonaktif, atau bukan milik cabang ini.'],
+                            ]);
+                        }
+                        $resolvedTableId = (int) $tableRow->id;
                         $resolvedTableNumber = $tableRow->table_number;
                     }
 
@@ -825,7 +855,31 @@ class PosCheckoutService
                     }
 
                     $totalDiscount = bcadd($itemDiscountSum, $txDisc, 4);
-                    $grandTotal = bcsub($subtotalSum, $totalDiscount, 4);
+                    $netSubtotal = bcsub($subtotalSum, $totalDiscount, 4);
+
+                    // Hitung pajak berdasarkan store_tax_settings milik tenant (nonaktif secara bawaan)
+                    $rawTaxSetting = DB::connection('operational')
+                        ->table('tenant_settings')
+                        ->where('tenant_id', $tenantId)
+                        ->where('setting_key', 'store_tax_settings')
+                        ->value('setting_value');
+                    $taxConfig = $rawTaxSetting ? (json_decode((string) $rawTaxSetting, true) ?: []) : [];
+                    $taxEnabled = (bool) ($taxConfig['tax_enabled'] ?? false);
+                    $taxRateStr = $this->ledger->toDecimal($taxConfig['tax_rate'] ?? 0, 4);
+                    $taxInclusive = (bool) ($taxConfig['tax_inclusive'] ?? false);
+
+                    $taxAmount = '0.0000';
+                    $grandTotal = $netSubtotal;
+                    if ($taxEnabled && bccomp($taxRateStr, '0', 4) > 0 && bccomp($netSubtotal, '0', 4) > 0) {
+                        if ($taxInclusive) {
+                            $divisor = bcadd('100', $taxRateStr, 4);
+                            $taxAmount = $this->ledger->roundDecimal(bcdiv(bcmul($netSubtotal, $taxRateStr, 8), $divisor, 8), 4);
+                            $grandTotal = $netSubtotal;
+                        } else {
+                            $taxAmount = $this->ledger->roundDecimal(bcdiv(bcmul($netSubtotal, $taxRateStr, 8), '100', 8), 4);
+                            $grandTotal = bcadd($netSubtotal, $taxAmount, 4);
+                        }
+                    }
 
                     // Payment validation (supports single & split payment)
                     $totalTender = '0.0000';
@@ -933,7 +987,7 @@ class PosCheckoutService
                         'sale_date' => now(),
                         'subtotal' => $subtotalSum,
                         'discount_amount' => $totalDiscount,
-                        'tax_amount' => '0.0000',
+                        'tax_amount' => $taxAmount,
                         'grand_total' => $grandTotal,
                         'paid_amount' => $grandTotal,
                         'change_amount' => $changeAmount,

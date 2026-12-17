@@ -91,6 +91,8 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
     selectedTable,
     setSelectedTable,
     setIsTableModalOpen,
+    enableTableManagement,
+    enableDineInTakeaway,
     enableFnbMode,
     enableMultiUnit,
     allowNegativeStock,
@@ -921,39 +923,57 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
           )
         )}
 
-        {/* Order Type & Table Selector (Hanya tampil jika Mode Usaha F&B / Resto aktif) */}
-        {enableFnbMode && (
+        {/* Order Type & Table Selector (mengikuti pengaturan operasional mandiri) */}
+        {(enableDineInTakeaway || enableTableManagement || enableFnbMode) && (
           <div className="flex items-center justify-between pt-2 border-t border-slate-200/60">
             <div className="flex items-center space-x-1.5">
-              <button
-                type="button"
-                onClick={() => setIsTableModalOpen(true)}
-                className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold flex items-center space-x-1 transition-all cursor-pointer ${
-                  orderType === 'dine_in'
-                    ? 'bg-[#0F766E] text-white shadow-2xs'
-                    : 'bg-white border border-slate-200 text-slate-700 hover:border-teal-400'
-                }`}
-                title="Pilih Meja Restoran (Dine-In)"
-              >
-                <UtensilsCrossed className="w-3.5 h-3.5" />
-                <span>{selectedTable ? selectedTable.table_number : 'Meja Dine-In'}</span>
-              </button>
+              {(enableTableManagement || (!enableDineInTakeaway && enableFnbMode)) && (
+                <button
+                  type="button"
+                  onClick={() => setIsTableModalOpen(true)}
+                  className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold flex items-center space-x-1 transition-all cursor-pointer ${
+                    orderType === 'dine_in'
+                      ? 'bg-[#0F766E] text-white shadow-2xs'
+                      : 'bg-white border border-slate-200 text-slate-700 hover:border-teal-400'
+                  }`}
+                  title="Pilih Meja (Dine-In)"
+                >
+                  <UtensilsCrossed className="w-3.5 h-3.5" />
+                  <span>{selectedTable ? selectedTable.table_number : 'Pilih Meja'}</span>
+                </button>
+              )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  setOrderType(orderType === 'takeaway' ? 'pos' : 'takeaway');
-                  if (orderType !== 'takeaway') setSelectedTable(null);
-                }}
-                className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                  orderType === 'takeaway'
-                    ? 'bg-amber-600 text-white shadow-2xs'
-                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
-                }`}
-                title="Pesanan Dibawa Pulang"
-              >
-                Takeaway
-              </button>
+              {(enableDineInTakeaway || enableFnbMode) && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setOrderType('dine_in')}
+                    className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                      orderType === 'dine_in'
+                        ? 'bg-[#0F766E] text-white shadow-2xs'
+                        : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                    title="Makan di Tempat"
+                  >
+                    Dine-In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOrderType(orderType === 'takeaway' ? 'pos' : 'takeaway');
+                      if (orderType !== 'takeaway') setSelectedTable(null);
+                    }}
+                    className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                      orderType === 'takeaway'
+                        ? 'bg-amber-600 text-white shadow-2xs'
+                        : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                    title="Pesanan Dibawa Pulang"
+                  >
+                    Takeaway
+                  </button>
+                </>
+              )}
             </div>
 
             <span className="text-[10px] uppercase font-mono font-bold text-slate-500">

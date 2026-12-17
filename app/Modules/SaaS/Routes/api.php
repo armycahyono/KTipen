@@ -52,6 +52,7 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
     Route::post('/store-settings/employees/{id}/avatar', [StoreSettingsController::class, 'uploadEmployeeAvatar'])->whereNumber('id')->middleware('role:owner,admin');
     Route::post('/store-settings/employees/{id}/reset-password', [StoreSettingsController::class, 'resetEmployeePassword'])->whereNumber('id')->middleware('role:owner,admin');
     Route::put('/store-settings/shift', [StoreSettingsController::class, 'updateShiftSettings'])->middleware('role:owner,admin');
+    Route::put('/store-settings/tax', [StoreSettingsController::class, 'updateTaxSettings'])->middleware('role:owner,admin');
     Route::put('/store-settings/pos', [StoreSettingsController::class, 'updatePosSettings'])->middleware('role:owner,admin');
     Route::put('/store-settings/payment-methods/{id}', [StoreSettingsController::class, 'updatePaymentMethodStatus'])->whereNumber('id')->middleware('role:owner,admin');
 });

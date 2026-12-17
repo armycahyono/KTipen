@@ -237,6 +237,16 @@ class StoreSettingsController
 
         $posSettings = app(ExperienceConfigurationService::class)->getTenantOperationalSettings($tenantId);
 
+        $taxSettings = $this->getJsonSetting($tenantId, 'store_tax_settings', [
+            'tax_enabled' => false,
+            'tax_name' => 'PPN',
+            'tax_rate' => 0,
+            'tax_inclusive' => false,
+            'rounding_mode' => 0,
+            'rounding_label' => 'Pembulatan Kasir',
+            'rounding_direction' => 'nearest',
+        ]);
+
         $paymentMethods = DB::connection('operational')
             ->table('payment_methods')
             ->where('tenant_id', $tenantId)
@@ -269,6 +279,7 @@ class StoreSettingsController
             'branches' => $branches,
             'employees' => [],
             'shift_settings' => $shiftSettings,
+            'tax_settings' => $taxSettings,
             'pos_settings' => $posSettings,
             'payment_methods' => $paymentMethods,
         ], 'Pengaturan toko berhasil diambil.');
@@ -1640,9 +1651,9 @@ class StoreSettingsController
         $validated['rounding_direction'] = $validated['rounding_direction'] ?? 'nearest';
 
         $oldTax = $this->getJsonSetting($tenantId, 'store_tax_settings', [
-            'tax_enabled' => true,
+            'tax_enabled' => false,
             'tax_name' => 'PPN',
-            'tax_rate' => 11,
+            'tax_rate' => 0,
             'tax_inclusive' => false,
             'rounding_mode' => 0,
         ]);
@@ -1659,9 +1670,9 @@ class StoreSettingsController
             'StoreTaxSetting',
             $tenantId,
             [
-                'tax_enabled' => (bool) ($oldTax['tax_enabled'] ?? true),
+                'tax_enabled' => (bool) ($oldTax['tax_enabled'] ?? false),
                 'tax_name' => $oldTax['tax_name'] ?? 'PPN',
-                'tax_rate' => (float) ($oldTax['tax_rate'] ?? 11),
+                'tax_rate' => (float) ($oldTax['tax_rate'] ?? 0),
                 'tax_inclusive' => (bool) ($oldTax['tax_inclusive'] ?? false),
                 'rounding_mode' => (int) ($oldTax['rounding_mode'] ?? 0),
             ],
