@@ -745,4 +745,186 @@ class BusinessCategoryAndOperationalSettingsSeparationTest extends TestCase
         $this->assertSame('goods', $afterProduct->json('data.product_type'));
         $this->assertSame(25000.0, (float) $afterProduct->json('data.variants.0.selling_price'));
     }
+
+    public function test_legacy_fnb_fallback_rules_are_strict_and_consistent(): void
+    {
+        $p = $this->provisionTenant('legacy');
+        $tenantId = (int) $p['tenant']->id;
+        $service = app(ExperienceConfigurationService::class);
+        $opDb = DB::connection('operational');
+
+        $putRaw = function (array $payload) use ($opDb, $tenantId): void {
+            $opDb->table('tenant_settings')->updateOrInsert(
+                ['tenant_id' => $tenantId, 'setting_key' => 'store_pos_settings'],
+                [
+                    'setting_value' => json_encode($payload, JSON_UNESCAPED_UNICODE),
+                    'updated_at' => now(),
+                    'created_at' => now(),
+                ]
+            );
+        };
+
+        // 1. Tenant lama hanya memiliki enable_fnb_mode = true
+        $putRaw(['enable_fnb_mode' => true]);
+        $ops = $service->getTenantOperationalSettings($tenantId);
+        $this->assertTrue($ops['enable_table_management']);
+        $this->assertTrue($ops['enable_dine_in_takeaway']);
+
+        // 2. Tenant lama hanya memiliki enable_fnb_mode = false
+        $putRaw(['enable_fnb_mode' => false]);
+        $ops = $service->getTenantOperationalSettings($tenantId);
+        $this->assertFalse($ops['enable_table_management']);
+        $this->assertFalse($ops['enable_dine_in_takeaway']);
+
+        // 3. Kedua konfigurasi baru tersedia dan bernilai false (meskipun legacy true)
+        $putRaw([
+            'enable_table_management' => false,
+            'enable_dine_in_takeaway' => false,
+            'enable_fnb_mode' => true,
+        ]);
+        $ops = $service->getTenantOperationalSettings($tenantId);
+        $this->assertFalse($ops['enable_table_management']);
+        $this->assertFalse($ops['enable_dine_in_takeaway']);
+
+        // 4. Kedua konfigurasi baru tersedia dan memiliki nilai berbeda
+        $putRaw([
+            'enable_table_management' => false,
+            'enable_dine_in_takeaway' => true,
+            'enable_fnb_mode' => false,
+        ]);
+        $ops = $service->getTenantOperationalSettings($tenantId);
+        $this->assertFalse($ops['enable_table_management']);
+        $this->assertTrue($ops['enable_dine_in_takeaway']);
+
+        // 5. Hanya enable_table_management tersedia (false), sedangkan legacy true -> tidak memakai legacy untuk dine_in_takeaway
+        $putRaw([
+            'enable_table_management' => false,
+            'enable_fnb_mode' => true,
+        ]);
+        $ops = $service->getTenantOperationalSettings($tenantId);
+        $this->assertFalse($ops['enable_table_management']);
+        $this->assertFalse($ops['enable_dine_in_takeaway']);
+
+        // 6. Hanya enable_dine_in_takeaway tersedia (false), sedangkan legacy true -> tidak memakai legacy untuk table_management
+        $putRaw([
+            'enable_dine_in_takeaway' => false,
+            'enable_fnb_mode' => true,
+        ]);
+        $ops = $service->getTenantOperationalSettings($tenantId);
+        $this->assertFalse($ops['enable_table_management']);
+        $this->assertFalse($ops['enable_dine_in_takeaway']);
+    }
+
+    public function test_checkout_preserves_pos_and_takeaway_without_tables_and_rejects_mismatched_table_atomically(): void
+    {
+        $p = $this->provisionTenant('chk');
+        $tenantId = (int) $p['tenant']->id;
+        $branchId = (int) $p['branch']->id;
+        $whId = (int) $p['warehouse']->id;
+        $headers = $this->headers($p['token'], $tenantId, $branchId);
+
+        $unitId = DB::connection('operational')->table('units')->where('tenant_id', $tenantId)->value('id');
+        $prodRes = $this->withHeaders($headers)->postJson('/api/v1/products', [
+            'product_name' => 'Teh Tarik',
+            'product_type' => 'goods',
+            'base_unit_id' => $unitId,
+            'selling_price' => 10000,
+            'cost_price' => 4000,
+            'opening_stock_qty' => 30,
+            'opening_stock_warehouse_id' => $whId,
+        ])->assertStatus(201);
+        $variantId = (int) $prodRes->json('data.variants.0.id');
+
+        $shiftId = (int) $this->withHeaders($headers)->postJson('/api/v1/shifts/open', [
+            'branch_id' => $branchId,
+            'opening_cash' => 100000,
+        ])->assertStatus(201)->json('data.id');
+
+        $pmId = (int) DB::connection('operational')->table('payment_methods')
+            ->where('tenant_id', $tenantId)->where('is_cash', true)->value('id');
+
+        // Aktifkan Dine-In/Takeaway + Manajemen Meja, dan buat 1 meja
+        $this->withHeaders($headers)->putJson('/api/v1/saas/store-settings/pos', [
+            'enable_table_management' => true,
+            'enable_dine_in_takeaway' => true,
+            'enable_kitchen_orders' => false,
+            'enable_multi_unit' => false,
+            'recipient_mode' => 'optional',
+        ])->assertStatus(200);
+
+        $tableRes = $this->withHeaders($headers)->postJson('/api/v1/pos/tables', [
+            'branch_id' => $branchId,
+            'table_number' => 'T-01',
+            'capacity' => 4,
+        ])->assertStatus(201);
+        $tableId = (int) $tableRes->json('data.id');
+
+        // 1. POS dengan Dine-In/Takeaway aktif tetap tersimpan sebagai order_type = pos tanpa meja
+        $posRes = $this->withHeaders($headers)->postJson('/api/v1/pos/checkout', [
+            'branch_id' => $branchId,
+            'warehouse_id' => $whId,
+            'cashier_shift_id' => $shiftId,
+            'order_type' => 'pos',
+            'items' => [['product_variant_id' => $variantId, 'quantity' => 1, 'unit_price' => 10000]],
+            'payments' => [['payment_method_id' => $pmId, 'tender_amount' => 10000]],
+        ])->assertStatus(201);
+        $this->assertSame('pos', $posRes->json('data.order_type'));
+        $this->assertNull($posRes->json('data.table_id'));
+        $this->assertNull($posRes->json('data.table_number'));
+
+        // 2. Takeaway tersimpan tanpa informasi meja
+        $takeawayRes = $this->withHeaders($headers)->postJson('/api/v1/pos/checkout', [
+            'branch_id' => $branchId,
+            'warehouse_id' => $whId,
+            'cashier_shift_id' => $shiftId,
+            'order_type' => 'takeaway',
+            'items' => [['product_variant_id' => $variantId, 'quantity' => 1, 'unit_price' => 10000]],
+            'payments' => [['payment_method_id' => $pmId, 'tender_amount' => 10000]],
+        ])->assertStatus(201);
+        $this->assertSame('takeaway', $takeawayRes->json('data.order_type'));
+        $this->assertNull($takeawayRes->json('data.table_id'));
+        $this->assertNull($takeawayRes->json('data.table_number'));
+
+        // 3. Dine-In dengan meja berhasil saat kedua pengaturan aktif
+        $dineInWithTable = $this->withHeaders($headers)->postJson('/api/v1/pos/checkout', [
+            'branch_id' => $branchId,
+            'warehouse_id' => $whId,
+            'cashier_shift_id' => $shiftId,
+            'order_type' => 'dine_in',
+            'table_id' => $tableId,
+            'items' => [['product_variant_id' => $variantId, 'quantity' => 1, 'unit_price' => 10000]],
+            'payments' => [['payment_method_id' => $pmId, 'tender_amount' => 10000]],
+        ])->assertStatus(201);
+        $this->assertSame('dine_in', $dineInWithTable->json('data.order_type'));
+        $this->assertSame($tableId, (int) $dineInWithTable->json('data.table_id'));
+        $this->assertSame('T-01', $dineInWithTable->json('data.table_number'));
+
+        // 4. Checkout yang ditolak tidak membuat transaksi baru dan tidak mengurangi stok
+        $salesCountBefore = DB::connection('operational')->table('sales')->where('tenant_id', $tenantId)->count();
+        $stockBefore = (float) DB::connection('operational')->table('inventory_balances')
+            ->where('tenant_id', $tenantId)
+            ->where('warehouse_id', $whId)
+            ->where('product_variant_id', $variantId)
+            ->value('on_hand_qty');
+
+        $this->withHeaders($headers)->postJson('/api/v1/pos/checkout', [
+            'branch_id' => $branchId,
+            'warehouse_id' => $whId,
+            'cashier_shift_id' => $shiftId,
+            'order_type' => 'pos',
+            'table_id' => $tableId,
+            'items' => [['product_variant_id' => $variantId, 'quantity' => 1, 'unit_price' => 10000]],
+            'payments' => [['payment_method_id' => $pmId, 'tender_amount' => 10000]],
+        ])->assertStatus(422);
+
+        $salesCountAfter = DB::connection('operational')->table('sales')->where('tenant_id', $tenantId)->count();
+        $stockAfter = (float) DB::connection('operational')->table('inventory_balances')
+            ->where('tenant_id', $tenantId)
+            ->where('warehouse_id', $whId)
+            ->where('product_variant_id', $variantId)
+            ->value('on_hand_qty');
+
+        $this->assertSame($salesCountBefore, $salesCountAfter);
+        $this->assertSame($stockBefore, $stockAfter);
+    }
 }

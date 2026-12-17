@@ -267,6 +267,12 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
     const tierDiscount = getTierDiscountAmount();
     const cartSubtotal = Math.max(1, subtotal);
 
+    const effectiveOrderType = enableDineInTakeaway ? orderType || 'pos' : 'pos';
+    const effectiveTable =
+      enableDineInTakeaway && enableTableManagement && effectiveOrderType === 'dine_in'
+        ? selectedTable
+        : null;
+
     const payload = {
       offline_sale_id: offlineSaleId,
       offline_sale_uuid: offlineSaleId,
@@ -280,10 +286,10 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
       recipient_notes: recipientMode !== 'off' ? recipientNotes || undefined : undefined,
       redeem_points: redeemedPoints > 0 ? redeemedPoints : undefined,
       ...(approvalRequestNumber ? { approval_request_number: approvalRequestNumber } : {}),
-      order_type: orderType || 'pos',
+      order_type: effectiveOrderType,
       disable_rounding: disableRounding,
-      table_id: selectedTable ? selectedTable.id : undefined,
-      table_number: selectedTable ? selectedTable.table_number : undefined,
+      table_id: effectiveTable ? effectiveTable.id : undefined,
+      table_number: effectiveTable ? effectiveTable.table_number : undefined,
       items: cart.map((item) => ({
         ...(item.product_id ? { product_id: item.product_id } : {}),
         product_variant_id: item.product_variant_id,
@@ -301,8 +307,8 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
         },
       ],
       notes: [
-        selectedTable
-          ? `Dine-In ${selectedTable.table_number} (${selectedTable.section}) - Tamu: ${customerName}`
+        effectiveTable
+          ? `Dine-In ${effectiveTable.table_number} (${effectiveTable.section}) - Tamu: ${customerName}`
           : 'Transaksi POS - Tunai Pas',
         recipientName && recipientMode !== 'off'
           ? `Penerima: ${recipientName}${recipientPhone ? ` (${recipientPhone})` : ''}${recipientNotes ? ` - ${recipientNotes}` : ''}`
@@ -386,8 +392,8 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
         recipient_phone: recipientMode !== 'off' ? recipientPhone || undefined : undefined,
         recipient_notes: recipientMode !== 'off' ? recipientNotes || undefined : undefined,
         order_note: orderNote || undefined,
-        order_type: orderType,
-        table_number: selectedTable?.table_number,
+        order_type: effectiveOrderType,
+        table_number: effectiveTable?.table_number,
         points_earned: customerId ? calculatePointsEarned(finalGrandTotal, customerTier) : 0,
         points_redeemed: redeemedPoints,
         is_offline: invoiceNumber.startsWith('OFF-'),
@@ -924,11 +930,27 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
 
         {/* Order Type & Table Selector (mengikuti pengaturan operasional mandiri secara terpisah) */}
         {enableDineInTakeaway && (
-          <div className="flex items-center justify-between pt-2 border-t border-slate-200/60">
-            <div className="flex items-center space-x-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-slate-200/60">
+            <div className="flex items-center space-x-1">
               <button
                 type="button"
-                onClick={() => setOrderType(orderType === 'dine_in' ? 'pos' : 'dine_in')}
+                onClick={() => {
+                  setOrderType('pos');
+                  setSelectedTable(null);
+                }}
+                className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                  orderType === 'pos'
+                    ? 'bg-[#0F766E] text-white shadow-2xs'
+                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                }`}
+                title="Transaksi Kasir Biasa (POS)"
+              >
+                POS
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setOrderType('dine_in')}
                 className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
                   orderType === 'dine_in'
                     ? 'bg-[#0F766E] text-white shadow-2xs'
@@ -942,8 +964,8 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setOrderType(orderType === 'takeaway' ? 'pos' : 'takeaway');
-                  if (orderType !== 'takeaway') setSelectedTable(null);
+                  setOrderType('takeaway');
+                  setSelectedTable(null);
                 }}
                 className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
                   orderType === 'takeaway'
@@ -973,7 +995,7 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
             </div>
 
             <span className="text-[10px] uppercase font-mono font-bold text-slate-500">
-              {orderType === 'dine_in' ? 'Dine-In' : orderType === 'takeaway' ? 'Takeaway' : 'Retail'}
+              {orderType === 'dine_in' ? 'Dine-In' : orderType === 'takeaway' ? 'Takeaway' : 'POS'}
             </span>
           </div>
         )}

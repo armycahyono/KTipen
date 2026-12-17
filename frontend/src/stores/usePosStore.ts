@@ -262,6 +262,48 @@ const initialPersistenceContext = resolveInitialPersistenceContext(initialActive
 const initialCartSnapshot = loadPersistedCart(initialPersistenceContext);
 const initialHeldOrders = loadPersistedHeldOrders(initialPersistenceContext);
 
+const DEFAULT_PREFS_LOCAL = (() => {
+  if (typeof window === 'undefined') return false;
+  return localStorage.getItem('salampos_enable_fnb_mode') === 'true';
+})();
+
+function resolveOperationalFlags(settings?: {
+  enable_table_management?: boolean;
+  enable_dine_in_takeaway?: boolean;
+  enable_fnb_mode?: boolean;
+} | null) {
+  if (!settings) {
+    return {
+      enableTableManagement: DEFAULT_PREFS_LOCAL,
+      enableDineInTakeaway: DEFAULT_PREFS_LOCAL,
+      enableFnbMode: DEFAULT_PREFS_LOCAL,
+    };
+  }
+
+  const hasTableSetting = settings.enable_table_management !== undefined;
+  const hasDineInSetting = settings.enable_dine_in_takeaway !== undefined;
+  const legacyFnb = Boolean(settings.enable_fnb_mode ?? false);
+
+  if (!hasTableSetting && !hasDineInSetting) {
+    const fnb = settings.enable_fnb_mode !== undefined ? legacyFnb : DEFAULT_PREFS_LOCAL;
+    return {
+      enableTableManagement: fnb,
+      enableDineInTakeaway: fnb,
+      enableFnbMode: fnb,
+    };
+  }
+
+  const enableTableManagement = hasTableSetting ? Boolean(settings.enable_table_management) : false;
+  const enableDineInTakeaway = hasDineInSetting ? Boolean(settings.enable_dine_in_takeaway) : false;
+  return {
+    enableTableManagement,
+    enableDineInTakeaway,
+    enableFnbMode: enableTableManagement || enableDineInTakeaway,
+  };
+}
+
+const initialOperationalFlags = resolveOperationalFlags(getCachedStoreSettings()?.pos_settings);
+
 export const usePosStore = create<PosState>((set, get) => ({
   cart: initialCartSnapshot.cart,
   activeShift: null,
@@ -391,36 +433,9 @@ export const usePosStore = create<PosState>((set, get) => ({
     typeof window !== 'undefined' && localStorage.getItem('salampos_catalog_view_mode') === 'list'
       ? 'list'
       : 'card',
-  enableTableManagement: (() => {
-    const pos = getCachedStoreSettings()?.pos_settings;
-    if (pos && pos.enable_table_management !== undefined) {
-      return Boolean(pos.enable_table_management);
-    }
-    if (pos && pos.enable_fnb_mode !== undefined) {
-      return Boolean(pos.enable_fnb_mode);
-    }
-    return typeof window !== 'undefined' && localStorage.getItem('salampos_enable_fnb_mode') === 'true';
-  })(),
-  enableDineInTakeaway: (() => {
-    const pos = getCachedStoreSettings()?.pos_settings;
-    if (pos && pos.enable_dine_in_takeaway !== undefined) {
-      return Boolean(pos.enable_dine_in_takeaway);
-    }
-    if (pos && pos.enable_fnb_mode !== undefined) {
-      return Boolean(pos.enable_fnb_mode);
-    }
-    return typeof window !== 'undefined' && localStorage.getItem('salampos_enable_fnb_mode') === 'true';
-  })(),
-  enableFnbMode: (() => {
-    const pos = getCachedStoreSettings()?.pos_settings;
-    if (pos && (pos.enable_table_management !== undefined || pos.enable_dine_in_takeaway !== undefined)) {
-      return Boolean(pos.enable_table_management) || Boolean(pos.enable_dine_in_takeaway);
-    }
-    if (pos && pos.enable_fnb_mode !== undefined) {
-      return Boolean(pos.enable_fnb_mode);
-    }
-    return typeof window !== 'undefined' && localStorage.getItem('salampos_enable_fnb_mode') === 'true';
-  })(),
+  enableTableManagement: initialOperationalFlags.enableTableManagement,
+  enableDineInTakeaway: initialOperationalFlags.enableDineInTakeaway,
+  enableFnbMode: initialOperationalFlags.enableFnbMode,
   enableMultiUnit:
     typeof window !== 'undefined' && localStorage.getItem('salampos_enable_multi_unit') === 'true',
   allowNegativeStock: Boolean(getCachedStoreSettings()?.pos_settings?.allow_negative_stock ?? false),
@@ -593,7 +608,11 @@ export const usePosStore = create<PosState>((set, get) => ({
   heldOrders: initialHeldOrders,
   isHeldOrdersModalOpen: false,
 
-  setOrderType: (type) => set({ orderType: type }),
+  setOrderType: (type) =>
+    set((state) => ({
+      orderType: type,
+      selectedTable: type === 'dine_in' ? state.selectedTable : null,
+    })),
   setSelectedTable: (table) => set({ selectedTable: table }),
   setIsTableModalOpen: (open) => set({ isTableModalOpen: open }),
   setPosMode: (mode) => set({ posMode: mode }),
@@ -634,23 +653,18 @@ export const usePosStore = create<PosState>((set, get) => ({
     set({ enableMultiUnit: enabled });
   },
   syncStorePosSettings: (settings) => {
-    const hasTableManagement =
-      settings.enable_table_management !== undefined
-        ? Boolean(settings.enable_table_management)
-        : Boolean(settings.enable_fnb_mode);
-    const hasDineInTakeaway =
-      settings.enable_dine_in_takeaway !== undefined
-        ? Boolean(settings.enable_dine_in_takeaway)
-        : Boolean(settings.enable_fnb_mode);
-    const fnbEnabled = hasTableManagement || hasDineInTakeaway;
+    const flags = resolveOperationalFlags(settings);
 
     set((state) => ({
-      enableTableManagement: hasTableManagement,
-      enableDineInTakeaway: hasDineInTakeaway,
-      orderType: hasDineInTakeaway ? state.orderType : 'pos',
-      selectedTable: hasTableManagement && hasDineInTakeaway ? state.selectedTable : null,
+      enableTableManagement: flags.enableTableManagement,
+      enableDineInTakeaway: flags.enableDineInTakeaway,
+      orderType: flags.enableDineInTakeaway ? state.orderType : 'pos',
+      selectedTable:
+        flags.enableTableManagement && flags.enableDineInTakeaway && state.orderType === 'dine_in'
+          ? state.selectedTable
+          : null,
     }));
-    get().setEnableFnbMode(fnbEnabled);
+    get().setEnableFnbMode(flags.enableFnbMode);
     get().setEnableMultiUnit(Boolean(settings.enable_multi_unit));
     get().setRecipientMode(settings.recipient_mode || 'optional');
     set({ allowNegativeStock: Boolean(settings.allow_negative_stock ?? false) });

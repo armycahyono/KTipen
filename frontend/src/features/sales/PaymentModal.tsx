@@ -46,6 +46,8 @@ export const PaymentModal: React.FC = () => {
     orderType,
     selectedTable,
     setSelectedTable,
+    enableTableManagement,
+    enableDineInTakeaway,
     customerId,
     customerName,
     customerPhone,
@@ -317,6 +319,12 @@ export const PaymentModal: React.FC = () => {
     const tierDiscount = getTierDiscountAmount();
     const cartSubtotal = Math.max(1, getSubtotal());
 
+    const effectiveOrderType = enableDineInTakeaway ? orderType || 'pos' : 'pos';
+    const effectiveTable =
+      enableDineInTakeaway && enableTableManagement && effectiveOrderType === 'dine_in'
+        ? selectedTable
+        : null;
+
     const payload = {
       offline_sale_id: offlineSaleId,
       offline_sale_uuid: offlineSaleId,
@@ -331,10 +339,10 @@ export const PaymentModal: React.FC = () => {
       redeem_points: redeemedPoints > 0 ? redeemedPoints : undefined,
       redeem_store_credit: appliedStoreCredit > 0 ? appliedStoreCredit : undefined,
       ...(approvalRequestNumber ? { approval_request_number: approvalRequestNumber } : {}),
-      order_type: orderType || 'pos',
+      order_type: effectiveOrderType,
       disable_rounding: disableRounding,
-      table_id: selectedTable ? selectedTable.id : undefined,
-      table_number: selectedTable ? selectedTable.table_number : undefined,
+      table_id: effectiveTable ? effectiveTable.id : undefined,
+      table_number: effectiveTable ? effectiveTable.table_number : undefined,
       items: cart.map((item) => ({
         ...(item.product_id ? { product_id: item.product_id } : {}),
         product_variant_id: item.product_variant_id,
@@ -347,8 +355,8 @@ export const PaymentModal: React.FC = () => {
       })),
       payments: paymentsList,
       notes: [
-        selectedTable
-          ? `Dine-In ${selectedTable.table_number} (${selectedTable.section}) - Tamu: ${customerName}`
+        effectiveTable
+          ? `Dine-In ${effectiveTable.table_number} (${effectiveTable.section}) - Tamu: ${customerName}`
           : paymentMode === 'single'
           ? `Transaksi POS - Metode: ${selectedMethod.toUpperCase()}`
           : `Transaksi POS - Split Payment (${splitMethod1.toUpperCase()} + ${splitMethod2.toUpperCase()})`,
@@ -467,8 +475,8 @@ export const PaymentModal: React.FC = () => {
         cashier_name: resolvedCashierName,
         customer_name: customerName,
         customer_phone: customerPhone || undefined,
-        order_type: orderType,
-        table_number: selectedTable ? selectedTable.table_number : undefined,
+        order_type: effectiveOrderType,
+        table_number: effectiveTable ? effectiveTable.table_number : undefined,
       });
 
       if (selectedTable) {

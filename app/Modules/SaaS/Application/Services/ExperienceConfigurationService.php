@@ -192,13 +192,17 @@ class ExperienceConfigurationService
             ? (json_decode((string) $row->setting_value, true) ?: [])
             : [];
 
+        $hasTableSetting = array_key_exists('enable_table_management', $raw);
+        $hasDineInSetting = array_key_exists('enable_dine_in_takeaway', $raw);
         $legacyFnb = (bool) ($raw['enable_fnb_mode'] ?? false);
-        $enableTableManagement = array_key_exists('enable_table_management', $raw)
-            ? (bool) $raw['enable_table_management']
-            : $legacyFnb;
-        $enableDineInTakeaway = array_key_exists('enable_dine_in_takeaway', $raw)
-            ? (bool) $raw['enable_dine_in_takeaway']
-            : $legacyFnb;
+
+        if (!$hasTableSetting && !$hasDineInSetting) {
+            $enableTableManagement = $legacyFnb;
+            $enableDineInTakeaway = $legacyFnb;
+        } else {
+            $enableTableManagement = $hasTableSetting ? (bool) $raw['enable_table_management'] : false;
+            $enableDineInTakeaway = $hasDineInSetting ? (bool) $raw['enable_dine_in_takeaway'] : false;
+        }
         $enableKitchenOrders = array_key_exists('enable_kitchen_orders', $raw)
             ? (bool) $raw['enable_kitchen_orders']
             : false;

@@ -511,13 +511,13 @@ export const PosCashierScreen: React.FC<PosCashierScreenProps> = ({ headerSlot }
         recipient_name: recipientMode !== 'off' ? recipient?.name : null,
         recipient_phone: recipientMode !== 'off' ? recipient?.phone : null,
         recipient_notes: recipientMode !== 'off' ? recipient?.notes : null,
-        order_type: canDineInTakeaway ? (orderType === 'pos' ? 'dine_in' : orderType) : 'pos',
+        order_type: canDineInTakeaway ? orderType : 'pos',
         table_id:
-          canDineInTakeaway && canTableManagement && (orderType === 'dine_in' || orderType === 'pos') && selectedTable
+          canDineInTakeaway && canTableManagement && orderType === 'dine_in' && selectedTable
             ? selectedTable.id
             : null,
         table_number:
-          canDineInTakeaway && canTableManagement && (orderType === 'dine_in' || orderType === 'pos') && selectedTable
+          canDineInTakeaway && canTableManagement && orderType === 'dine_in' && selectedTable
             ? selectedTable.table_number
             : null,
         payments: paymentsList,
@@ -665,8 +665,21 @@ export const PosCashierScreen: React.FC<PosCashierScreenProps> = ({ headerSlot }
       if (payload.customer) setCustomer(payload.customer);
       if (payload.recipient) setRecipient(payload.recipient);
       if (payload.orderNote) setOrderNote(payload.orderNote);
-      if (payload.orderType) setOrderType(payload.orderType);
-      if (payload.selectedTable) setSelectedTable(payload.selectedTable);
+      if (payload.orderType && canDineInTakeaway) {
+        setOrderType(payload.orderType);
+      } else {
+        setOrderType('pos');
+      }
+      if (
+        payload.selectedTable &&
+        canDineInTakeaway &&
+        canTableManagement &&
+        (payload.orderType ?? 'pos') === 'dine_in'
+      ) {
+        setSelectedTable(payload.selectedTable);
+      } else {
+        setSelectedTable(null);
+      }
       setActiveHeldId(held.id);
       setHeldModalOpen(false);
       notify('success', `Nota tertahan "${held.label || held.hold_code}" dibuka kembali.`);
@@ -775,12 +788,24 @@ export const PosCashierScreen: React.FC<PosCashierScreenProps> = ({ headerSlot }
 
         {canDineInTakeaway && (
           <div className="flex flex-wrap items-center gap-1.5">
-            <div className="grid grid-cols-2 bg-white border border-slate-200 rounded-lg p-0.5 text-[11px] font-bold">
+            <div className="grid grid-cols-3 bg-white border border-slate-200 rounded-lg p-0.5 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => {
+                  setOrderType('pos');
+                  setSelectedTable(null);
+                }}
+                className={`px-2 py-1 rounded ${
+                  orderType === 'pos' ? 'bg-teal-600 text-white' : 'text-slate-600'
+                }`}
+              >
+                POS
+              </button>
               <button
                 type="button"
                 onClick={() => setOrderType('dine_in')}
                 className={`px-2 py-1 rounded ${
-                  orderType === 'dine_in' || orderType === 'pos' ? 'bg-teal-600 text-white' : 'text-slate-600'
+                  orderType === 'dine_in' ? 'bg-teal-600 text-white' : 'text-slate-600'
                 }`}
               >
                 Dine-In
@@ -798,7 +823,7 @@ export const PosCashierScreen: React.FC<PosCashierScreenProps> = ({ headerSlot }
                 Takeaway
               </button>
             </div>
-            {canTableManagement && orderType !== 'takeaway' && (
+            {canTableManagement && orderType === 'dine_in' && (
               <button
                 type="button"
                 onClick={() => setTableModalOpen(true)}
