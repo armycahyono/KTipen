@@ -182,11 +182,16 @@ export const NewTenantOnboardingModal: React.FC<NewTenantOnboardingModalProps> =
       usePosStore.getState().clearCart();
       usePosStore.getState().setCachedCustomers([]);
 
-      if (businessType === 'fnb') {
-        usePosStore.getState().setEnableFnbMode(true);
-      } else {
-        usePosStore.getState().setEnableFnbMode(false);
-      }
+      // Pengaturan operasional awal tetap aman & mandiri (tidak otomatis menyala karena kategori usaha)
+      usePosStore.getState().syncStorePosSettings({
+        enable_table_management: false,
+        enable_dine_in_takeaway: false,
+        enable_kitchen_orders: false,
+        enable_multi_unit: false,
+        recipient_mode: 'optional',
+        allow_negative_stock: false,
+        enable_fnb_mode: false,
+      });
       if (branch?.id) {
         usePosStore.getState().setActiveBranch(branch.id, branch.name);
       }
@@ -369,10 +374,10 @@ export const NewTenantOnboardingModal: React.FC<NewTenantOnboardingModalProps> =
             <form onSubmit={handleNextStep2} className="space-y-4 text-xs">
               <div>
                 <h3 className="font-extrabold text-sm text-slate-800">
-                  Langkah 2: Profil &amp; Karakteristik Usaha
+                  Langkah 2: Profil &amp; Kategori Usaha
                 </h3>
                 <p className="text-slate-500 text-[11px] mt-0.5">
-                  Sistem akan menyesuaikan satuan standar dan aturan kasir sesuai jenis usaha Anda.
+                  Kategori usaha menggambarkan karakteristik bisnis Anda dan memberikan rekomendasi awal, tanpa mengunci fitur produk atau aturan kasir. Fitur operasional seperti meja, Dine-In/Takeaway, dan dapur dapat diaktifkan kapan saja di Pengaturan Toko.
                 </p>
               </div>
 
@@ -394,14 +399,14 @@ export const NewTenantOnboardingModal: React.FC<NewTenantOnboardingModalProps> =
 
               <div>
                 <label className="block font-bold text-slate-700 mb-1.5">
-                  Jenis Karakteristik Usaha:
+                  Kategori Usaha:
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {[
-                    { id: 'retail', label: 'Toko Retail, Kelontong & Grosir', desc: 'Scan barcode cepat & harga grosir multi-satuan' },
-                    { id: 'fnb', label: 'Kuliner, Kafe & Restoran', desc: 'Manajemen meja, dine-in/takeaway & pesanan dapur' },
-                    { id: 'fashion', label: 'Fashion, Sepatu & Kosmetik', desc: 'Varian ukuran & warna dengan stok per varian' },
-                    { id: 'services', label: 'Usaha Jasa & Layanan', desc: 'Transaksi layanan jasa tanpa potong stok wajib' },
+                    { id: 'retail', label: 'Toko Retail', desc: 'Kelontong, sembako, minimarket, elektronik, perlengkapan rumah, alat tulis' },
+                    { id: 'fnb', label: 'Kuliner', desc: 'Kedai kopi, gerai minuman, restoran, bakery, katering, warung makan' },
+                    { id: 'fashion', label: 'Fashion', desc: 'Pakaian, sepatu, tas, aksesori, butik, distro' },
+                    { id: 'services', label: 'Jasa', desc: 'Laundry, salon, barbershop, bengkel, servis elektronik & layanan' },
                   ].map((cat) => (
                     <button
                       key={cat.id}

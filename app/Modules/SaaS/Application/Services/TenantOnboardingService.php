@@ -328,17 +328,17 @@ class TenantOnboardingService
                 'tenant_id' => $tenantId,
                 'code' => 'PPN',
                 'name' => 'Pajak Pertambahan Nilai',
-                'description' => 'Pajak Pertambahan Nilai Standar',
-                'is_active' => true,
+                'description' => 'Konfigurasi pajak penjualan (nonaktif secara bawaan, dapat diatur di Pengaturan Toko)',
+                'is_active' => false,
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
             $taxRateId = DB::table('tax_rates')->insertGetId([
                 'tenant_id' => $tenantId,
                 'tax_category_id' => $taxCatId,
-                'name' => $businessType === 'fnb' ? 'PB1 10%' : 'PPN 11%',
-                'rate' => $businessType === 'fnb' ? 10.0000 : 11.0000,
-                'is_active' => true,
+                'name' => 'Pajak Penjualan',
+                'rate' => 0.0000,
+                'is_active' => false,
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
@@ -350,7 +350,22 @@ class TenantOnboardingService
                 'is_inclusive' => false,
                 'priority' => 1,
                 'is_compound' => false,
-                'is_active' => true,
+                'is_active' => false,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            DB::table('tenant_settings')->insert([
+                'tenant_id' => $tenantId,
+                'setting_key' => 'store_tax_settings',
+                'setting_value' => json_encode([
+                    'tax_enabled' => false,
+                    'tax_name' => 'PPN',
+                    'tax_rate' => 0,
+                    'tax_inclusive' => false,
+                    'rounding_mode' => 0,
+                    'rounding_label' => 'Pembulatan Kasir',
+                    'rounding_direction' => 'nearest',
+                ]),
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
@@ -367,18 +382,35 @@ class TenantOnboardingService
                 'updated_at' => now(),
             ]);
 
-            // Pengaturan operasional awal sesuai karakteristik usaha
+            // Pengaturan operasional awal yang aman dan mandiri (tidak otomatis mengaktifkan meja/dine-in/dapur)
             DB::table('tenant_settings')->insert([
-                'tenant_id' => $tenantId,
-                'setting_key' => 'store_operational_settings',
-                'setting_value' => json_encode([
-                    'business_type' => $businessType,
-                    'city' => $city,
-                    'slogan' => '',
-                    'receipt_footer' => 'Terima kasih atas kunjungan Anda!',
-                ]),
-                'created_at' => now(),
-                'updated_at' => now(),
+                [
+                    'tenant_id' => $tenantId,
+                    'setting_key' => 'store_operational_settings',
+                    'setting_value' => json_encode([
+                        'business_type' => $businessType,
+                        'city' => $city,
+                        'slogan' => '',
+                        'receipt_footer' => 'Terima kasih atas kunjungan Anda!',
+                    ]),
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ],
+                [
+                    'tenant_id' => $tenantId,
+                    'setting_key' => 'store_pos_settings',
+                    'setting_value' => json_encode([
+                        'enable_table_management' => false,
+                        'enable_dine_in_takeaway' => false,
+                        'enable_kitchen_orders' => false,
+                        'enable_multi_unit' => false,
+                        'recipient_mode' => 'optional',
+                        'allow_negative_stock' => false,
+                        'enable_fnb_mode' => false,
+                    ]),
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ],
             ]);
 
             // Simpan Experience Mode & Jenis Usaha awal dalam transaksi database yang sama

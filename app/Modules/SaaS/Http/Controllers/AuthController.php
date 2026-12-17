@@ -4,11 +4,13 @@ namespace App\Modules\SaaS\Http\Controllers;
 
 use App\Core\Api\ApiResponse;
 use App\Models\User;
+use App\Modules\SaaS\Application\Services\ExperienceConfigurationService;
 use App\Modules\SaaS\Application\Services\OperationalAuthService;
 use App\Modules\SaaS\Application\Services\TenantProvisioningService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
@@ -32,6 +34,8 @@ class AuthController
             'phone' => ['nullable', 'string', 'max:32'],
             'password' => ['required', 'string', 'min:8'],
             'plan_code' => ['nullable', 'string', 'in:FREE,PRO,BUSINESS'],
+            'business_type' => ['nullable', 'string', Rule::in(ExperienceConfigurationService::VALID_BUSINESS_TYPES)],
+            'experience_mode' => ['nullable', 'string', Rule::in(ExperienceConfigurationService::VALID_MODES)],
             'start_trial' => ['nullable', 'boolean'],
             'idempotency_key' => ['nullable', 'string', 'max:100'],
             'device_name' => ['nullable', 'string', 'max:100'],

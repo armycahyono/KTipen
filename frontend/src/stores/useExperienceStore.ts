@@ -55,16 +55,24 @@ function buildLocalConfig(prefs: UserPreferences): ExperienceConfiguration {
     business_type: 'retail',
     business_profile: {
       code: 'retail',
-      name: 'Toko Retail, Kelontong & Grosir',
-      tagline: 'Scan barcode cepat & harga grosir multi-satuan',
-      features: {
-        show_tables: false,
-        show_dine_in: false,
-        show_kitchen: false,
-        show_multi_unit: true,
-        show_variants: false,
+      name: 'Toko Retail',
+      tagline: 'Kelontong, sembako, minimarket, dan toko barang dagangan',
+      description:
+        'Menggambarkan usaha penjualan barang fisik eceran maupun grosir. Tidak membatasi fitur produk, varian, multi-satuan, maupun layanan jasa.',
+      examples: ['Toko kelontong & sembako', 'Minimarket & swalayan'],
+      characteristics: ['Umumnya menjual barang stok dengan transaksi kasir cepat'],
+      recommended_defaults: {
         default_product_type: 'goods',
       },
+    },
+    operational_settings: {
+      enable_table_management: false,
+      enable_dine_in_takeaway: false,
+      enable_kitchen_orders: false,
+      enable_multi_unit: false,
+      recipient_mode: 'optional',
+      allow_negative_stock: false,
+      enable_fnb_mode: false,
     },
     user_preferences: prefs,
     tenant: { id: 0, name: 'KTipen Store', business_type: 'retail' },

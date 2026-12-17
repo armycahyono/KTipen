@@ -86,46 +86,77 @@ export const ExperienceSettingsTab: React.FC<{
     code: BusinessTypeCode;
     name: string;
     tagline: string;
+    description: string;
+    examples: string[];
     Icon: any;
   }> = [
     {
       code: 'retail',
-      name: 'Toko Retail, Kelontong & Grosir',
-      tagline: 'Scan barcode cepat & harga grosir multi-satuan',
+      name: 'Toko Retail',
+      tagline: 'Kelontong, sembako, minimarket, dan toko barang dagangan',
+      description: 'Menggambarkan usaha penjualan barang fisik eceran maupun grosir.',
+      examples: ['Kelontong', 'Sembako', 'Minimarket'],
       Icon: Store,
     },
     {
       code: 'fnb',
-      name: 'Kuliner, Kafe & Restoran',
-      tagline: 'Manajemen meja, dine-in/takeaway & pesanan dapur',
+      name: 'Kuliner',
+      tagline: 'Kedai kopi, gerai minuman, restoran, bakery, dan warung makan',
+      description: 'Menggambarkan usaha makanan dan minuman. Meja, Dine-In, dan dapur diatur terpisah.',
+      examples: ['Kedai kopi', 'Restoran', 'Bakery'],
       Icon: UtensilsCrossed,
     },
     {
       code: 'fashion',
-      name: 'Fashion, Sepatu & Kosmetik',
-      tagline: 'Varian ukuran & warna dengan stok per varian',
+      name: 'Fashion',
+      tagline: 'Pakaian, sepatu, tas, aksesori, butik, dan distro',
+      description: 'Menggambarkan usaha sandang dan aksesori.',
+      examples: ['Pakaian', 'Sepatu', 'Butik'],
       Icon: Shirt,
     },
     {
       code: 'services',
-      name: 'Usaha Jasa & Layanan',
-      tagline: 'Transaksi layanan jasa tanpa potong stok wajib',
+      name: 'Jasa',
+      tagline: 'Laundry, salon, barbershop, bengkel, servis elektronik & layanan',
+      description: 'Menggambarkan usaha berbasis layanan dan perawatan.',
+      examples: ['Laundry', 'Salon', 'Bengkel'],
       Icon: Wrench,
     },
   ];
+
+  const iconByCode: Record<BusinessTypeCode, any> = {
+    retail: Store,
+    fnb: UtensilsCrossed,
+    fashion: Shirt,
+    services: Wrench,
+  };
+
+  const businessCategories = (availableBusinessTypes.length > 0 ? availableBusinessTypes : BUSINESS_TYPE_FALLBACK).map(
+    (item) => {
+      const fb = BUSINESS_TYPE_FALLBACK.find((b) => b.code === item.code);
+      return {
+        code: item.code,
+        name: item.name || fb?.name || item.code,
+        tagline: item.tagline || fb?.tagline || '',
+        description: item.description || fb?.description || '',
+        examples: item.examples && item.examples.length > 0 ? item.examples : fb?.examples || [],
+        Icon: iconByCode[item.code] || Store,
+      };
+    }
+  );
 
   const handleSelectBusinessType = async (code: BusinessTypeCode) => {
     if (!canManageExperience || isUpdating || currentBusinessType === code) return;
     setErrorMsg(null);
     try {
       await updateBusinessType(code);
-      const label = BUSINESS_TYPE_FALLBACK.find((b) => b.code === code)?.name ?? code;
-      onSuccess?.(`Jenis usaha berhasil diubah ke ${label}.`);
+      const label = businessCategories.find((b) => b.code === code)?.name ?? code;
+      onSuccess?.(`Kategori usaha berhasil diubah ke ${label}.`);
     } catch (err: any) {
       setErrorMsg(
         err?.response?.data?.detail ||
           err?.response?.data?.message ||
-          'Gagal mengubah jenis usaha.'
+          'Gagal mengubah kategori usaha.'
       );
     }
   };
@@ -210,22 +241,22 @@ export const ExperienceSettingsTab: React.FC<{
         </div>
       )}
 
-      {/* Jenis Usaha Selector */}
+      {/* Kategori Usaha Selector */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div>
-            <h3 className="text-sm font-black text-slate-900">Jenis Usaha Toko</h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Menyesuaikan fitur operasional di kasir dan katalog (seperti Meja/Dine-In, Multi-Satuan, Varian, dan Jasa).
+            <h3 className="text-sm font-black text-slate-900">Kategori Usaha (Business Category)</h3>
+            <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+              Menggambarkan karakteristik usaha Anda dan memberikan rekomendasi awal, tanpa membatasi fitur produk maupun kasir.
+              Fitur operasional seperti meja, Dine-In/Takeaway, dan dapur dapat diatur secara terpisah di Pengaturan Toko.
             </p>
           </div>
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-teal-50 border border-teal-200 text-[#0F766E] text-xs font-extrabold self-start">
-            {BUSINESS_TYPE_FALLBACK.find((b) => b.code === currentBusinessType)?.name || currentBusinessType}
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-teal-50 border border-teal-200 text-[#0F766E] text-xs font-extrabold self-start shrink-0">
+            {businessCategories.find((b) => b.code === currentBusinessType)?.name || currentBusinessType}
           </span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {BUSINESS_TYPE_FALLBACK.map((item) => {
-            const fromApi = availableBusinessTypes.find((b) => b.code === item.code);
+          {businessCategories.map((item) => {
             const Icon = item.Icon;
             const isSelected = currentBusinessType === item.code;
             return (
@@ -234,28 +265,36 @@ export const ExperienceSettingsTab: React.FC<{
                 type="button"
                 disabled={!canManageExperience || isUpdating}
                 onClick={() => handleSelectBusinessType(item.code)}
-                className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer disabled:opacity-60 ${
+                className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer disabled:opacity-60 flex flex-col justify-between ${
                   isSelected
                     ? 'border-[#0D9488] bg-teal-50/70 ring-2 ring-[#CCFBF1]'
                     : 'border-slate-200 bg-white hover:border-teal-300'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <div
-                    className={`w-8 h-8 rounded-lg flex items-center justify-center ${
-                      isSelected ? 'bg-[#0D9488] text-white' : 'bg-slate-100 text-slate-600'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4" />
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <div
+                      className={`w-8 h-8 rounded-lg flex items-center justify-center ${
+                        isSelected ? 'bg-[#0D9488] text-white' : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4" />
+                    </div>
+                    {isSelected && (
+                      <span className="px-2 py-0.5 rounded-full bg-white border border-teal-200 text-[#0F766E] text-[10px] font-extrabold">
+                        Aktif
+                      </span>
+                    )}
                   </div>
-                  {isSelected && (
-                    <span className="px-2 py-0.5 rounded-full bg-white border border-teal-200 text-[#0F766E] text-[10px] font-extrabold">
-                      Aktif
-                    </span>
-                  )}
+                  <div className="text-xs font-black text-slate-900">{item.name}</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">{item.tagline}</div>
                 </div>
-                <div className="text-xs font-black text-slate-900">{fromApi?.name || item.name}</div>
-                <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">{fromApi?.tagline || item.tagline}</div>
+                {item.examples.length > 0 && (
+                  <div className="mt-2.5 pt-2 border-t border-slate-100 text-[10px] text-slate-500 leading-snug">
+                    <span className="font-bold text-slate-600">Contoh: </span>
+                    {item.examples.slice(0, 3).join(', ')}
+                  </div>
+                )}
               </button>
             );
           })}

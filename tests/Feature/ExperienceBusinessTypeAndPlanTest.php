@@ -77,14 +77,23 @@ class ExperienceBusinessTypeAndPlanTest extends TestCase
         // Default business_type is retail
         $this->assertSame('retail', $service->getTenantBusinessType($tenantId));
 
-        // Update business_type to fnb and verify preset
+        // Update business_type to fnb: metadata berubah, namun tidak otomatis mengaktifkan meja/dine-in/kitchen
         $service->updateTenantBusinessType($tenantId, 'fnb', $user->id);
         $this->assertSame('fnb', $service->getTenantBusinessType($tenantId));
 
         $config = $service->buildConfiguration($tenantId, $user);
         $this->assertSame('fnb', $config['business_type']);
-        $this->assertTrue($config['business_profile']['features']['show_tables']);
-        $this->assertTrue($config['business_profile']['features']['show_dine_in']);
+        $this->assertSame('Kuliner', $config['business_profile']['name']);
+        $this->assertFalse($config['operational_settings']['enable_table_management']);
+        $this->assertFalse($config['operational_settings']['enable_dine_in_takeaway']);
+        $this->assertFalse($config['operational_settings']['enable_kitchen_orders']);
+        $this->assertArrayNotHasKey('features', $config['business_profile']);
+
+        // Mengubah business_type tidak mengubah experience_mode
+        $service->updateTenantMode($tenantId, 'simple', $user->id);
+        $service->updateTenantBusinessType($tenantId, 'services', $user->id);
+        $this->assertSame('simple', $service->getTenantMode($tenantId));
+        $this->assertSame('services', $service->getTenantBusinessType($tenantId));
 
         // Plan FREE only unlocks 'simple'
         $this->assertTrue($service->isModeAllowedForTenant($tenantId, 'simple'));

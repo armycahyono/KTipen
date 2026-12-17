@@ -190,7 +190,10 @@ interface PosState {
   setEnableFnbMode: (enabled: boolean) => void;
   setEnableMultiUnit: (enabled: boolean) => void;
   syncStorePosSettings: (settings: {
-    enable_fnb_mode: boolean;
+    enable_table_management?: boolean;
+    enable_dine_in_takeaway?: boolean;
+    enable_kitchen_orders?: boolean;
+    enable_fnb_mode?: boolean;
     enable_multi_unit: boolean;
     recipient_mode: RecipientMode;
     allow_negative_stock?: boolean;
@@ -601,7 +604,10 @@ export const usePosStore = create<PosState>((set, get) => ({
     set({ enableMultiUnit: enabled });
   },
   syncStorePosSettings: (settings) => {
-    get().setEnableFnbMode(Boolean(settings.enable_fnb_mode));
+    const fnbEnabled = Boolean(
+      settings.enable_table_management ?? settings.enable_dine_in_takeaway ?? settings.enable_fnb_mode ?? false
+    );
+    get().setEnableFnbMode(fnbEnabled);
     get().setEnableMultiUnit(Boolean(settings.enable_multi_unit));
     get().setRecipientMode(settings.recipient_mode || 'optional');
     set({ allowNegativeStock: Boolean(settings.allow_negative_stock ?? false) });

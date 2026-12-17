@@ -1,0 +1,364 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use App\Modules\SaaS\Application\Services\ExperienceConfigurationService;
+use App\Modules\SaaS\Application\Services\TenantProvisioningService;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Tests\TestCase;
+
+class BusinessCategoryAndOperationalSettingsSeparationTest extends TestCase
+{
+    private static bool $migrated = false;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->assertSame('ktipen_platform_test', (string) config('database.connections.platform.database'));
+        $this->assertSame('ktipen_operational_test', (string) config('database.connections.operational.database'));
+
+        if (!self::$migrated) {
+            Artisan::call('migrate:fresh', [
+                '--database' => 'platform',
+                '--path' => 'database/migrations/platform',
+                '--force' => true,
+            ]);
+            Artisan::call('migrate:fresh', [
+                '--database' => 'operational',
+                '--path' => 'database/migrations/operational',
+                '--force' => true,
+            ]);
+            Artisan::call('db:seed', ['--class' => 'Database\\Seeders\\PlatformSeeder']);
+            Artisan::call('db:seed', ['--class' => 'Database\\Seeders\\OperationalSeeder']);
+            self::$migrated = true;
+        }
+    }
+
+    private function provisionTenant(string $suffix): array
+    {
+        $res = app(TenantProvisioningService::class)->registerAndProvision([
+            'owner_name' => "Owner {$suffix}",
+            'store_name' => "Toko {$suffix}",
+            'email' => "owner.{$suffix}." . uniqid() . '@ktipen.test',
+            'password' => 'SecretPass123!',
+            'plan_code' => 'PRO',
+        ]);
+        $res['token'] = $res['user']->createToken("owner-{$suffix}")->plainTextToken;
+
+        return $res;
+    }
+
+    private function headers(string $token, int $tenantId, ?int $branchId = null): array
+    {
+        $h = [
+            'Authorization' => "Bearer {$token}",
+            'X-Tenant-Id' => (string) $tenantId,
+            'Accept' => 'application/json',
+        ];
+        if ($branchId !== null) {
+            $h['X-Branch-Id'] = (string) $branchId;
+        }
+        return $h;
+    }
+
+    public function test_business_category_and_experience_mode_are_independent_across_all_combinations(): void
+    {
+        $p = $this->provisionTenant('indep');
+        $tenantId = (int) $p['tenant']->id;
+        $branchId = (int) $p['branch']->id;
+        $headers = $this->headers($p['token'], $tenantId, $branchId);
+
+        // Aktifkan 1 pengaturan operasional secara mandiri
+        $this->withHeaders($headers)
+            ->putJson('/api/v1/saas/store-settings/pos', [
+                'enable_table_management' => false,
+                'enable_dine_in_takeaway' => true,
+                'enable_kitchen_orders' => false,
+                'enable_multi_unit' => true,
+                'recipient_mode' => 'optional',
+                'allow_negative_stock' => false,
+            ])
+            ->assertStatus(200);
+
+        $categories = ['retail', 'fnb', 'fashion', 'services'];
+        $modes = ['simple', 'business', 'professional'];
+
+        foreach ($modes as $mode) {
+            $this->withHeaders($headers)
+                ->putJson('/api/v1/saas/experience/settings', ['experience_mode' => $mode])
+                ->assertStatus(200)
+                ->assertJsonPath('data.experience.mode', $mode);
+
+            foreach ($categories as $cat) {
+                $res = $this->withHeaders($headers)
+                    ->putJson('/api/v1/saas/experience/settings', ['business_type' => $cat])
+                    ->assertStatus(200)
+                    ->assertJsonPath('data.business_type', $cat)
+                    ->assertJsonPath('data.experience.mode', $mode)
+                    ->assertJsonPath('data.operational_settings.enable_dine_in_takeaway', true)
+                    ->assertJsonPath('data.operational_settings.enable_table_management', false)
+                    ->assertJsonPath('data.operational_settings.enable_kitchen_orders', false)
+                    ->assertJsonPath('data.operational_settings.enable_multi_unit', true);
+
+                $this->assertArrayHasKey('examples', $res->json('data.business_profile'));
+                $this->assertArrayHasKey('characteristics', $res->json('data.business_profile'));
+            }
+        }
+    }
+
+    public function test_operational_settings_are_persisted_permission_checked_and_enforced_by_checkout_api(): void
+    {
+        $p = $this->provisionTenant('ops');
+        $tenantId = (int) $p['tenant']->id;
+        $branchId = (int) $p['branch']->id;
+        $whId = (int) $p['warehouse']->id;
+        $headers = $this->headers($p['token'], $tenantId, $branchId);
+
+        // Set kategori ke 'fnb' -> tidak boleh otomatis menyalakan meja, dine-in, atau kitchen
+        $this->withHeaders($headers)
+            ->putJson('/api/v1/saas/experience/settings', ['business_type' => 'fnb'])
+            ->assertStatus(200)
+            ->assertJsonPath('data.operational_settings.enable_table_management', false)
+            ->assertJsonPath('data.operational_settings.enable_dine_in_takeaway', false)
+            ->assertJsonPath('data.operational_settings.enable_kitchen_orders', false);
+
+        // Buat kasir tanpa hak admin -> ditolak mengubah store-settings/pos
+        $cashier = User::on('operational')->create([
+            'tenant_id' => $tenantId,
+            'name' => 'Kasir Ops',
+            'email' => 'kasir.ops.' . uniqid() . '@ktipen.test',
+            'password' => Hash::make('SecretPass123!'),
+            'role' => 'cashier',
+            'status' => 'active',
+        ]);
+        DB::connection('operational')->table('tenant_users')->insert([
+            'tenant_id' => $tenantId,
+            'user_id' => $cashier->id,
+            'membership_status' => 'active',
+            'joined_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $cashierToken = $cashier->createToken('cashier-ops')->plainTextToken;
+        $this->app['auth']->forgetGuards();
+        $this->withHeaders($this->headers($cashierToken, $tenantId, $branchId))
+            ->putJson('/api/v1/saas/store-settings/pos', [
+                'enable_table_management' => true,
+                'enable_dine_in_takeaway' => true,
+                'enable_kitchen_orders' => true,
+                'enable_multi_unit' => false,
+                'recipient_mode' => 'optional',
+            ])
+            ->assertStatus(403);
+        $this->app['auth']->forgetGuards();
+
+        // Siapkan unit, produk, shift, dan metode bayar untuk checkout
+        $unitId = DB::connection('operational')->table('units')
+            ->where('tenant_id', $tenantId)
+            ->value('id');
+        $prodRes = $this->withHeaders($headers)
+            ->postJson('/api/v1/products', [
+                'product_name' => 'Kopi Susu',
+                'product_type' => 'goods',
+                'base_unit_id' => $unitId,
+                'selling_price' => 15000,
+                'cost_price' => 7000,
+                'opening_stock_qty' => 50,
+                'opening_stock_warehouse_id' => $whId,
+            ])
+            ->assertStatus(201);
+        $variantId = (int) $prodRes->json('data.variants.0.id');
+
+        $shiftRes = $this->withHeaders($headers)
+            ->postJson('/api/v1/shifts/open', [
+                'branch_id' => $branchId,
+                'opening_cash' => 100000,
+            ])
+            ->assertStatus(201);
+        $shiftId = (int) $shiftRes->json('data.id');
+        $pmId = (int) DB::connection('operational')->table('payment_methods')
+            ->where('tenant_id', $tenantId)
+            ->where('is_cash', true)
+            ->value('id');
+
+        // 1. Ketika Dine-In/Takeaway nonaktif, checkout dine_in ditolak (422)
+        $this->withHeaders($headers)
+            ->postJson('/api/v1/pos/checkout', [
+                'branch_id' => $branchId,
+                'warehouse_id' => $whId,
+                'cashier_shift_id' => $shiftId,
+                'order_type' => 'dine_in',
+                'items' => [['product_variant_id' => $variantId, 'quantity' => 1, 'unit_price' => 15000]],
+                'payments' => [['payment_method_id' => $pmId, 'amount' => 15000, 'tender_amount' => 15000]],
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['order_type']);
+
+        // 2. Ketika Manajemen Meja nonaktif, membuat meja ditolak
+        $this->withHeaders($headers)
+            ->postJson('/api/v1/pos/tables', [
+                'branch_id' => $branchId,
+                'table_number' => 'M-01',
+                'capacity' => 4,
+            ])
+            ->assertStatus(422);
+
+        // 3. Aktifkan Dine-In/Takeaway SAJA (tanpa Manajemen Meja) pada kategori 'retail'
+        $this->withHeaders($headers)
+            ->putJson('/api/v1/saas/experience/settings', ['business_type' => 'retail'])
+            ->assertStatus(200);
+        $this->withHeaders($headers)
+            ->putJson('/api/v1/saas/store-settings/pos', [
+                'enable_table_management' => false,
+                'enable_dine_in_takeaway' => true,
+                'enable_kitchen_orders' => false,
+                'enable_multi_unit' => false,
+                'recipient_mode' => 'optional',
+            ])
+            ->assertStatus(200);
+
+        // Dine-In tanpa meja berhasil!
+        $this->withHeaders($headers)
+            ->postJson('/api/v1/pos/checkout', [
+                'branch_id' => $branchId,
+                'warehouse_id' => $whId,
+                'cashier_shift_id' => $shiftId,
+                'order_type' => 'dine_in',
+                'items' => [['product_variant_id' => $variantId, 'quantity' => 1, 'unit_price' => 15000]],
+                'payments' => [['payment_method_id' => $pmId, 'amount' => 15000, 'tender_amount' => 15000]],
+            ])
+            ->assertStatus(201);
+
+        // Namun menyertakan table_number tetap ditolak karena Manajemen Meja nonaktif
+        $this->withHeaders($headers)
+            ->postJson('/api/v1/pos/checkout', [
+                'branch_id' => $branchId,
+                'warehouse_id' => $whId,
+                'cashier_shift_id' => $shiftId,
+                'order_type' => 'dine_in',
+                'table_number' => 'M-99',
+                'items' => [['product_variant_id' => $variantId, 'quantity' => 1, 'unit_price' => 15000]],
+                'payments' => [['payment_method_id' => $pmId, 'amount' => 15000, 'tender_amount' => 15000]],
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['table_id']);
+
+        // Pastikan konsisten ketika dibaca ulang via GET /experience/configuration dan GET /pos/context
+        $this->withHeaders($headers)
+            ->getJson('/api/v1/saas/experience/configuration')
+            ->assertStatus(200)
+            ->assertJsonPath('data.operational_settings.enable_dine_in_takeaway', true)
+            ->assertJsonPath('data.operational_settings.enable_table_management', false);
+
+        $this->withHeaders($headers)
+            ->getJson('/api/v1/pos/context')
+            ->assertStatus(200)
+            ->assertJsonPath('data.pos_settings.enable_dine_in_takeaway', true)
+            ->assertJsonPath('data.pos_settings.enable_table_management', false);
+    }
+
+    public function test_onboarding_fnb_does_not_auto_enable_fnb_settings_or_auto_assign_pb1_tax(): void
+    {
+        $sfx = substr((string) uniqid(), -6);
+        $res = $this->postJson('/api/v1/auth/register-tenant', [
+            'owner_name' => 'Owner Kuliner',
+            'email' => "kuliner.{$sfx}@ktipen.test",
+            'password' => 'SecretPass123!',
+            'store_name' => "Kedai Kopi {$sfx}",
+            'business_type' => 'fnb',
+            'experience_mode' => 'simple',
+            'plan_code' => 'BUSINESS',
+            'start_trial' => true,
+        ])->assertStatus(201);
+
+        $tenantId = (int) $res->json('data.tenant.id');
+        $ops = app(ExperienceConfigurationService::class)->getTenantOperationalSettings($tenantId);
+
+        $this->assertSame('fnb', app(ExperienceConfigurationService::class)->getTenantBusinessType($tenantId));
+        $this->assertSame('simple', app(ExperienceConfigurationService::class)->getTenantMode($tenantId));
+        $this->assertFalse($ops['enable_table_management']);
+        $this->assertFalse($ops['enable_dine_in_takeaway']);
+        $this->assertFalse($ops['enable_kitchen_orders']);
+
+        // Pastikan tidak ada konfigurasi pajak PB1 10% atau PPN 11% aktif otomatis berdasarkan kategori
+        $taxRow = DB::connection('operational')->table('tenant_settings')
+            ->where('tenant_id', $tenantId)
+            ->where('setting_key', 'store_tax_settings')
+            ->first();
+        if ($taxRow && !empty($taxRow->setting_value)) {
+            $taxDecoded = json_decode((string) $taxRow->setting_value, true);
+            $this->assertFalse((bool) ($taxDecoded['tax_enabled'] ?? false));
+        } else {
+            $this->assertNull($taxRow);
+        }
+    }
+
+    public function test_services_category_can_create_goods_and_services_with_barcode_variants_and_multi_unit_and_preserves_data_on_category_change(): void
+    {
+        $p = $this->provisionTenant('srv');
+        $tenantId = (int) $p['tenant']->id;
+        $branchId = (int) $p['branch']->id;
+        $whId = (int) $p['warehouse']->id;
+        $headers = $this->headers($p['token'], $tenantId, $branchId);
+
+        $this->withHeaders($headers)
+            ->putJson('/api/v1/saas/experience/settings', ['business_type' => 'services'])
+            ->assertStatus(200);
+
+        $units = DB::connection('operational')->table('units')
+            ->where('tenant_id', $tenantId)
+            ->pluck('id')
+            ->all();
+        $baseUnitId = (int) $units[0];
+        $altUnitId = (int) ($units[1] ?? $units[0]);
+
+        // Buat produk tipe 'goods' dengan barcode, varian, dan multi-unit di kategori 'services'
+        $goodsRes = $this->withHeaders($headers)
+            ->postJson('/api/v1/products', [
+                'product_name' => 'Detergen Laundry 1L',
+                'product_type' => 'goods',
+                'base_unit_id' => $baseUnitId,
+                'selling_price' => 25000,
+                'cost_price' => 15000,
+                'barcode' => '8999990001112',
+                'opening_stock_qty' => 20,
+                'opening_stock_warehouse_id' => $whId,
+                'variants' => [
+                    ['variant_name' => 'Botol 1L', 'sku' => 'DET-1L', 'selling_price' => 25000, 'cost_price' => 15000],
+                ],
+                'unit_conversions' => $altUnitId !== $baseUnitId ? [
+                    ['unit_id' => $altUnitId, 'conversion_factor' => 12, 'selling_price' => 280000],
+                ] : [],
+            ])
+            ->assertStatus(201);
+
+        $goodsId = (int) $goodsRes->json('data.id');
+
+        // Buat juga produk tipe 'service'
+        $this->withHeaders($headers)
+            ->postJson('/api/v1/products', [
+                'product_name' => 'Cuci Setrika Kiloan',
+                'product_type' => 'service',
+                'base_unit_id' => $baseUnitId,
+                'selling_price' => 8000,
+                'cost_price' => 2000,
+            ])
+            ->assertStatus(201);
+
+        // Ubah kategori dari 'services' ke 'retail' -> data produk, harga, dan stok tidak boleh berubah
+        $this->withHeaders($headers)
+            ->putJson('/api/v1/saas/experience/settings', ['business_type' => 'retail'])
+            ->assertStatus(200);
+
+        $afterProduct = $this->withHeaders($headers)
+            ->getJson("/api/v1/products/{$goodsId}")
+            ->assertStatus(200);
+
+        $this->assertSame('goods', $afterProduct->json('data.product_type'));
+        $this->assertSame(25000.0, (float) $afterProduct->json('data.variants.0.selling_price'));
+    }
+}

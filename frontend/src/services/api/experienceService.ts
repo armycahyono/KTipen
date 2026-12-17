@@ -8,14 +8,22 @@ export interface BusinessTypeProfile {
   code: BusinessTypeCode;
   name: string;
   tagline: string;
-  features: {
-    show_tables: boolean;
-    show_dine_in: boolean;
-    show_kitchen: boolean;
-    show_multi_unit: boolean;
-    show_variants: boolean;
-    default_product_type: 'goods' | 'service';
+  description?: string;
+  examples?: string[];
+  characteristics?: string[];
+  recommended_defaults?: {
+    default_product_type?: 'goods' | 'service';
   };
+}
+
+export interface OperationalSettings {
+  enable_table_management: boolean;
+  enable_dine_in_takeaway: boolean;
+  enable_kitchen_orders: boolean;
+  enable_multi_unit: boolean;
+  recipient_mode: 'off' | 'optional' | 'required';
+  allow_negative_stock: boolean;
+  enable_fnb_mode?: boolean;
 }
 
 export interface ExperienceNavItem {
@@ -86,6 +94,7 @@ export interface ExperienceConfiguration {
   business_type?: BusinessTypeCode;
   business_profile?: BusinessTypeProfile;
   available_business_types?: BusinessTypeProfile[];
+  operational_settings?: OperationalSettings;
   experience: {
     mode: ExperienceModeCode;
     name: string;

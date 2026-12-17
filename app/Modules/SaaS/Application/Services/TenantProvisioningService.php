@@ -39,6 +39,10 @@ class TenantProvisioningService
         $phone = !empty($payload['phone']) ? PhoneNumber::normalize((string) $payload['phone']) : null;
         $password = (string) $payload['password'];
         $planCode = strtoupper(trim((string) ($payload['plan_code'] ?? 'FREE')));
+        $experienceService = app(ExperienceConfigurationService::class);
+        $businessType = $experienceService->normalizeBusinessType((string) ($payload['business_type'] ?? 'retail'));
+        $rawMode = strtolower(trim((string) ($payload['experience_mode'] ?? 'simple')));
+        $experienceMode = in_array($rawMode, ExperienceConfigurationService::VALID_MODES, true) ? $rawMode : 'simple';
         $startTrial = !empty($payload['start_trial']);
         $idempotencyKey = !empty($payload['idempotency_key']) ? trim((string) $payload['idempotency_key']) : null;
 
@@ -157,6 +161,8 @@ class TenantProvisioningService
                 $email,
                 $phone,
                 $password,
+                $businessType,
+                $experienceMode,
                 $operationalStepHook
             ) {
                 $opDb = DB::connection('operational');
@@ -284,6 +290,28 @@ class TenantProvisioningService
 
                 // 3.8 Master awal minimal: metode pembayaran, satuan, kategori pengeluaran
                 $this->seedOperationalTenantDefaults($opDb, (int) $tenant->id, $now);
+
+                // 3.9 Simpan Business Category, Experience Mode, & Operational Settings awal yang aman
+                $experienceService = app(ExperienceConfigurationService::class);
+                $experienceService->updateTenantMode((int) $tenant->id, $experienceMode, (int) $user->id);
+                $experienceService->updateTenantBusinessType((int) $tenant->id, $businessType, (int) $user->id);
+
+                $opDb->table('tenant_settings')->updateOrInsert(
+                    ['tenant_id' => $tenant->id, 'setting_key' => 'store_pos_settings'],
+                    [
+                        'setting_value' => json_encode([
+                            'enable_table_management' => false,
+                            'enable_dine_in_takeaway' => false,
+                            'enable_kitchen_orders' => false,
+                            'enable_multi_unit' => false,
+                            'recipient_mode' => 'optional',
+                            'allow_negative_stock' => false,
+                            'enable_fnb_mode' => false,
+                        ], JSON_UNESCAPED_UNICODE),
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ]
+                );
 
                 return [
                     'user' => $user,

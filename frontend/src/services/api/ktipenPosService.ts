@@ -83,10 +83,13 @@ export interface PosTable {
 }
 
 export interface PosSettings {
-  enable_fnb_mode: boolean;
+  enable_table_management: boolean;
+  enable_dine_in_takeaway: boolean;
+  enable_kitchen_orders: boolean;
   enable_multi_unit: boolean;
   recipient_mode: 'off' | 'optional' | 'required';
   allow_negative_stock: boolean;
+  enable_fnb_mode?: boolean;
 }
 
 export interface PosContextResponse {

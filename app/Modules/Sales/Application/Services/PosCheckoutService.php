@@ -4,6 +4,7 @@ namespace App\Modules\Sales\Application\Services;
 
 use App\Core\Database\OperationalLock;
 use App\Models\User;
+use App\Modules\SaaS\Application\Services\ExperienceConfigurationService;
 use App\Modules\SaaS\Domain\Models\Branch;
 use App\Modules\Catalog\Application\Services\PricingEngineService;
 use App\Modules\Catalog\Application\Services\ProductService;
@@ -116,13 +117,13 @@ class PosCheckoutService
         $rawSettings = DB::connection('operational')
             ->table('tenant_settings')
             ->where('tenant_id', $tenantId)
-            ->whereIn('setting_key', ['store_profile', 'store_pos_settings'])
+            ->where('setting_key', 'store_profile')
             ->pluck('setting_value', 'setting_key');
 
         $profile = isset($rawSettings['store_profile']) ? (json_decode((string) $rawSettings['store_profile'], true) ?: []) : [];
-        $posSettings = isset($rawSettings['store_pos_settings']) ? (json_decode((string) $rawSettings['store_pos_settings'], true) ?: []) : [];
+        $posSettings = app(ExperienceConfigurationService::class)->getTenantOperationalSettings($tenantId);
 
-        $tables = empty($allowedBranchIds)
+        $tables = (empty($allowedBranchIds) || !$posSettings['enable_table_management'])
             ? collect()
             : DB::connection('operational')
                 ->table('restaurant_tables')
@@ -143,12 +144,7 @@ class PosCheckoutService
                 'phone' => $profile['store_phone'] ?? null,
                 'receipt_footer' => $profile['receipt_footer'] ?? 'Terima kasih telah berbelanja!',
             ],
-            'pos_settings' => [
-                'enable_fnb_mode' => (bool) ($posSettings['enable_fnb_mode'] ?? false),
-                'enable_multi_unit' => (bool) ($posSettings['enable_multi_unit'] ?? false),
-                'recipient_mode' => (string) ($posSettings['recipient_mode'] ?? 'optional'),
-                'allow_negative_stock' => (bool) ($posSettings['allow_negative_stock'] ?? false),
-            ],
+            'pos_settings' => $posSettings,
             'branches' => $branches,
             'warehouses' => $warehouses,
             'active_shift' => $activeShift,
@@ -178,6 +174,13 @@ class PosCheckoutService
 
     public function createTable(int $tenantId, array $data, array $allowedBranchIds): object
     {
+        $posSettings = app(ExperienceConfigurationService::class)->getTenantOperationalSettings($tenantId);
+        if (!$posSettings['enable_table_management']) {
+            throw ValidationException::withMessages([
+                'table_number' => ['Manajemen Meja belum diaktifkan pada Pengaturan Toko.'],
+            ]);
+        }
+
         $branchId = (int) $data['branch_id'];
         if (!in_array($branchId, $allowedBranchIds, true)) {
             abort(403, 'Anda tidak memiliki akses ke cabang ini.');
@@ -213,6 +216,13 @@ class PosCheckoutService
 
     public function updateTable(int $tenantId, int $tableId, array $data, array $allowedBranchIds): object
     {
+        $posSettings = app(ExperienceConfigurationService::class)->getTenantOperationalSettings($tenantId);
+        if (!$posSettings['enable_table_management']) {
+            throw ValidationException::withMessages([
+                'table_number' => ['Manajemen Meja belum diaktifkan pada Pengaturan Toko.'],
+            ]);
+        }
+
         $table = DB::connection('operational')
             ->table('restaurant_tables')
             ->where('tenant_id', $tenantId)
@@ -252,6 +262,13 @@ class PosCheckoutService
 
     public function deleteTable(int $tenantId, int $tableId, array $allowedBranchIds): void
     {
+        $posSettings = app(ExperienceConfigurationService::class)->getTenantOperationalSettings($tenantId);
+        if (!$posSettings['enable_table_management']) {
+            throw ValidationException::withMessages([
+                'table_id' => ['Manajemen Meja belum diaktifkan pada Pengaturan Toko.'],
+            ]);
+        }
+
         $table = DB::connection('operational')
             ->table('restaurant_tables')
             ->where('tenant_id', $tenantId)
@@ -579,12 +596,7 @@ class PosCheckoutService
                         }
                     }
 
-                    $rawPosSettings = DB::connection('operational')
-                        ->table('tenant_settings')
-                        ->where('tenant_id', $tenantId)
-                        ->where('setting_key', 'store_pos_settings')
-                        ->value('setting_value');
-                    $posPolicy = $rawPosSettings ? (json_decode((string) $rawPosSettings, true) ?: []) : [];
+                    $posPolicy = app(ExperienceConfigurationService::class)->getTenantOperationalSettings($tenantId);
                     $recipientMode = (string) ($posPolicy['recipient_mode'] ?? 'optional');
 
                     $resolvedRecipientId = !empty($payload['recipient_id']) ? (int) $payload['recipient_id'] : null;
@@ -619,7 +631,7 @@ class PosCheckoutService
                         ]);
                     }
 
-                    // Validate F&B table if provided
+                    // Validasi order_type & meja berdasarkan Operational Settings mandiri
                     $resolvedOrderType = in_array(($payload['order_type'] ?? 'pos'), ['pos', 'dine_in', 'takeaway'], true)
                         ? ($payload['order_type'] ?? 'pos')
                         : 'pos';
@@ -627,6 +639,18 @@ class PosCheckoutService
                     $resolvedTableNumber = isset($payload['table_number']) && trim((string) $payload['table_number']) !== ''
                         ? trim((string) $payload['table_number'])
                         : null;
+
+                    if (in_array($resolvedOrderType, ['dine_in', 'takeaway'], true) && empty($posPolicy['enable_dine_in_takeaway'])) {
+                        throw ValidationException::withMessages([
+                            'order_type' => ['Pilihan pesanan Dine-In / Takeaway belum diaktifkan pada Pengaturan Toko.'],
+                        ]);
+                    }
+
+                    if (($resolvedTableId !== null || $resolvedTableNumber !== null) && empty($posPolicy['enable_table_management'])) {
+                        throw ValidationException::withMessages([
+                            'table_id' => ['Manajemen Meja belum diaktifkan pada Pengaturan Toko.'],
+                        ]);
+                    }
 
                     if ($resolvedTableId !== null) {
                         $tableRow = DB::connection('operational')
@@ -638,7 +662,7 @@ class PosCheckoutService
                             ->first();
                         if (!$tableRow) {
                             throw ValidationException::withMessages([
-                                'table_id' => ['Meja F&B tidak ditemukan, nonaktif, atau bukan milik cabang ini.'],
+                                'table_id' => ['Meja tidak ditemukan, nonaktif, atau bukan milik cabang ini.'],
                             ]);
                         }
                         $resolvedTableNumber = $tableRow->table_number;

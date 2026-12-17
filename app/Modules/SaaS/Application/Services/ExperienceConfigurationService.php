@@ -94,59 +94,129 @@ class ExperienceConfigurationService
         $presets = [
             'retail' => [
                 'code' => 'retail',
-                'name' => 'Toko Retail, Kelontong & Grosir',
-                'tagline' => 'Scan barcode cepat & harga grosir multi-satuan',
-                'features' => [
-                    'show_tables' => false,
-                    'show_dine_in' => false,
-                    'show_kitchen' => false,
-                    'show_multi_unit' => true,
-                    'show_variants' => false,
+                'name' => 'Toko Retail',
+                'tagline' => 'Kelontong, sembako, minimarket, dan toko barang dagangan',
+                'description' => 'Menggambarkan usaha penjualan barang fisik eceran maupun grosir. Tidak membatasi fitur produk, varian, multi-satuan, maupun layanan jasa.',
+                'examples' => [
+                    'Toko kelontong & sembako',
+                    'Minimarket & swalayan',
+                    'Toko elektronik & perlengkapan rumah',
+                    'Alat tulis & bahan bangunan',
+                ],
+                'characteristics' => [
+                    'Umumnya menjual barang stok dengan transaksi kasir cepat',
+                    'Sering menggunakan pemindai barcode dan multi-satuan (Pcs/Dus)',
+                    'Tetap bebas menggunakan varian, produk jasa, atau fitur operasional lain',
+                ],
+                'recommended_defaults' => [
                     'default_product_type' => 'goods',
                 ],
             ],
             'fnb' => [
                 'code' => 'fnb',
-                'name' => 'Kuliner, Kafe & Restoran',
-                'tagline' => 'Manajemen meja, dine-in/takeaway & pesanan dapur',
-                'features' => [
-                    'show_tables' => true,
-                    'show_dine_in' => true,
-                    'show_kitchen' => true,
-                    'show_multi_unit' => false,
-                    'show_variants' => true,
+                'name' => 'Kuliner',
+                'tagline' => 'Kedai kopi, gerai minuman, restoran, bakery, dan warung makan',
+                'description' => 'Menggambarkan usaha makanan dan minuman. Tidak otomatis mengaktifkan meja, Dine-In, atau dapur; fitur tersebut dapat diaktifkan terpisah sesuai kebutuhan.',
+                'examples' => [
+                    'Kedai kopi & gerai minuman',
+                    'Restoran & rumah makan',
+                    'Bakery, kue & makanan ringan',
+                    'Katering & warung makan',
+                ],
+                'characteristics' => [
+                    'Dapat berjalan sebagai kasir cepat (counter/takeaway) maupun dengan manajemen meja',
+                    'Mendukung varian rasa/ukuran serta catatan pesanan',
+                    'Manajemen Meja, Dine-In/Takeaway, dan Dapur diatur mandiri di Pengaturan Toko',
+                ],
+                'recommended_defaults' => [
                     'default_product_type' => 'goods',
                 ],
             ],
             'fashion' => [
                 'code' => 'fashion',
-                'name' => 'Fashion, Sepatu & Kosmetik',
-                'tagline' => 'Varian ukuran & warna dengan stok per varian',
-                'features' => [
-                    'show_tables' => false,
-                    'show_dine_in' => false,
-                    'show_kitchen' => false,
-                    'show_multi_unit' => false,
-                    'show_variants' => true,
+                'name' => 'Fashion',
+                'tagline' => 'Pakaian, sepatu, tas, aksesori, butik, dan distro',
+                'description' => 'Menggambarkan usaha sandang dan aksesori dengan variasi ukuran, warna, atau model. Tidak membatasi penggunaan barcode, multi-satuan, atau jasa.',
+                'examples' => [
+                    'Toko pakaian & distro',
+                    'Toko sepatu & tas',
+                    'Butik & busana muslim',
+                    'Aksesori & kosmetik',
+                ],
+                'characteristics' => [
+                    'Umumnya memiliki variasi ukuran, warna, atau tipe pada setiap produk',
+                    'Mendukung barcode per varian dan pelacakan stok per SKU',
+                    'Tetap bebas menggunakan multi-satuan, produk jasa, atau fitur operasional lain',
+                ],
+                'recommended_defaults' => [
                     'default_product_type' => 'goods',
                 ],
             ],
             'services' => [
                 'code' => 'services',
-                'name' => 'Usaha Jasa & Layanan',
-                'tagline' => 'Transaksi layanan jasa tanpa potong stok wajib',
-                'features' => [
-                    'show_tables' => false,
-                    'show_dine_in' => false,
-                    'show_kitchen' => false,
-                    'show_multi_unit' => false,
-                    'show_variants' => false,
+                'name' => 'Jasa',
+                'tagline' => 'Laundry, salon, barbershop, bengkel, servis elektronik & layanan',
+                'description' => 'Menggambarkan usaha berbasis layanan dan perawatan. Tetap mendukung penjualan barang fisik sekaligus produk jasa tanpa mengunci tipe produk.',
+                'examples' => [
+                    'Laundry & cuci kendaraan',
+                    'Salon, barbershop & perawatan',
+                    'Bengkel & servis elektronik',
+                    'Jasa konsultasi & layanan harian',
+                ],
+                'characteristics' => [
+                    'Umumnya menawarkan layanan tanpa pemotongan stok fisik wajib',
+                    'Dapat dikombinasikan dengan penjualan barang fisik/produk pendamping',
+                    'Rekomendasi awal tipe produk Jasa, namun tetap bebas membuat Barang',
+                ],
+                'recommended_defaults' => [
                     'default_product_type' => 'service',
                 ],
             ],
         ];
 
         return $presets[$normalized];
+    }
+
+    /**
+     * Ambil pengaturan operasional kasir mandiri milik tenant dari store_pos_settings.
+     * Menjaga kompatibilitas tenant lama yang hanya menyimpan enable_fnb_mode.
+     */
+    public function getTenantOperationalSettings(int $tenantId): array
+    {
+        $row = DB::connection('operational')
+            ->table('tenant_settings')
+            ->where('tenant_id', $tenantId)
+            ->where('setting_key', 'store_pos_settings')
+            ->first();
+
+        $raw = ($row && !empty($row->setting_value))
+            ? (json_decode((string) $row->setting_value, true) ?: [])
+            : [];
+
+        $legacyFnb = (bool) ($raw['enable_fnb_mode'] ?? false);
+        $enableTableManagement = array_key_exists('enable_table_management', $raw)
+            ? (bool) $raw['enable_table_management']
+            : $legacyFnb;
+        $enableDineInTakeaway = array_key_exists('enable_dine_in_takeaway', $raw)
+            ? (bool) $raw['enable_dine_in_takeaway']
+            : $legacyFnb;
+        $enableKitchenOrders = array_key_exists('enable_kitchen_orders', $raw)
+            ? (bool) $raw['enable_kitchen_orders']
+            : false;
+
+        $recipientMode = in_array(($raw['recipient_mode'] ?? 'optional'), ['off', 'optional', 'required'], true)
+            ? (string) ($raw['recipient_mode'] ?? 'optional')
+            : 'optional';
+
+        return [
+            'enable_table_management' => $enableTableManagement,
+            'enable_dine_in_takeaway' => $enableDineInTakeaway,
+            'enable_kitchen_orders' => $enableKitchenOrders,
+            'enable_multi_unit' => (bool) ($raw['enable_multi_unit'] ?? false),
+            'recipient_mode' => $recipientMode,
+            'allow_negative_stock' => (bool) ($raw['allow_negative_stock'] ?? false),
+            'enable_fnb_mode' => $enableTableManagement || $enableDineInTakeaway,
+        ];
     }
 
     public function getAllBusinessTypePresets(): array
@@ -666,6 +736,7 @@ class ExperienceConfigurationService
 
         $businessType = $this->getTenantBusinessType($tenantId);
         $businessProfile = $this->getBusinessTypePreset($businessType);
+        $operationalSettings = $this->getTenantOperationalSettings($tenantId);
 
         $tenant = DB::connection('platform')->table('tenants')->where('id', $tenantId)->select('id', 'name', 'slug')->first();
 
@@ -679,6 +750,7 @@ class ExperienceConfigurationService
             'business_type' => $businessType,
             'business_profile' => $businessProfile,
             'available_business_types' => $this->getAllBusinessTypePresets(),
+            'operational_settings' => $operationalSettings,
             'experience' => [
                 'mode' => $profile['code'],
                 'name' => $profile['name'],

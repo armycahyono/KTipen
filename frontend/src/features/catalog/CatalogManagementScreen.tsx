@@ -235,7 +235,7 @@ export const CatalogManagementScreen: React.FC = () => {
     setPSku('');
     setPBarcode('');
     setPCategoryId(categories[0]?.id ? String(categories[0].id) : '');
-    setPType(businessProfile?.features?.default_product_type ?? 'goods');
+    setPType(businessProfile?.recommended_defaults?.default_product_type ?? 'goods');
     setPUnitId(units[0]?.id ? String(units[0].id) : '');
     setPPrice('');
     setPCost('');

@@ -54,7 +54,7 @@ type SettingsTab =
   | 'subscription';
 
 export const StoreSettingsScreen: React.FC = () => {
-  const { mode: experienceMode, hasFeature } = useExperience();
+  const { mode: experienceMode, hasFeature, refresh: refreshExperience } = useExperience();
   const isSimpleMode = experienceMode === 'simple';
   const canFnbTables = true;
   const canCashRounding = hasFeature('tax.cash_rounding');
@@ -99,10 +99,13 @@ export const StoreSettingsScreen: React.FC = () => {
     rounding_direction: 'nearest',
   });
   const [posSettings, setPosSettings] = useState<StorePosSettings>({
-    enable_fnb_mode: usePosStore.getState().enableFnbMode,
+    enable_table_management: false,
+    enable_dine_in_takeaway: false,
+    enable_kitchen_orders: false,
     enable_multi_unit: usePosStore.getState().enableMultiUnit,
     recipient_mode: usePosStore.getState().recipientMode,
     allow_negative_stock: false,
+    enable_fnb_mode: usePosStore.getState().enableFnbMode,
   });
 
   // Branch Modal
@@ -485,10 +488,13 @@ export const StoreSettingsScreen: React.FC = () => {
     e.preventDefault();
     setIsSaving(true);
     try {
-      const saved = await storeSettingsService.updatePosSettings(posSettings);
+      const saved = await storeSettingsService.updatePosSettings({
+        ...posSettings,
+        enable_fnb_mode: posSettings.enable_table_management || posSettings.enable_dine_in_takeaway,
+      });
       setPosSettings(saved);
       usePosStore.getState().syncStorePosSettings(saved);
-      await storeSettingsService.getAll();
+      await Promise.all([storeSettingsService.getAll(), refreshExperience()]);
       showToast('Pengaturan operasional kasir berhasil disimpan untuk seluruh outlet.');
     } catch (err: any) {
       alert(err?.response?.data?.message || 'Gagal menyimpan pengaturan operasional kasir.');
@@ -1352,41 +1358,81 @@ export const StoreSettingsScreen: React.FC = () => {
                   </p>
                 </div>
 
-                {/* Jenis Usaha & Fitur Meja */}
+                {/* Pengaturan Operasional Mandiri (Meja, Dine-In/Takeaway, Dapur) */}
                 {canFnbTables && (
-                <div className="pt-2 border-t border-slate-100 space-y-2.5">
-                  <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                    <UtensilsCrossed className="w-4 h-4 text-[#0D9488]" />
-                    <span>{isSimpleMode ? 'Jenis Usaha (Pilih Meja di Kasir)' : 'Mode Bisnis & Fitur Meja (Dine-In / Takeaway)'}</span>
-                  </label>
-                  <p className="text-[11px] text-slate-500">
-                    Aktifkan tombol pilih meja di keranjang kasir khusus untuk usaha kuliner, restoran, atau kafe.
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setPosSettings({ ...posSettings, enable_fnb_mode: false })}
-                      className={`min-h-[48px] py-2.5 px-4 text-xs font-bold rounded-xl border flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                        !posSettings.enable_fnb_mode
-                          ? 'bg-teal-50 border-[#0D9488] text-teal-900 shadow-xs'
-                          : 'border-slate-200 hover:bg-slate-50 text-slate-700'
-                      }`}
-                    >
-                      <Store className="w-4 h-4 text-[#0D9488] shrink-0" />
-                      <span>{isSimpleMode ? 'Toko / Warung Biasa' : 'Retail / Toko Umum'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPosSettings({ ...posSettings, enable_fnb_mode: true })}
-                      className={`min-h-[48px] py-2.5 px-4 text-xs font-bold rounded-xl border flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                        posSettings.enable_fnb_mode
-                          ? 'bg-teal-50 border-[#0D9488] text-teal-900 shadow-xs'
-                          : 'border-slate-200 hover:bg-slate-50 text-slate-700'
-                      }`}
-                    >
-                      <UtensilsCrossed className="w-4 h-4 text-[#0D9488] shrink-0" />
-                      <span>{isSimpleMode ? 'Warung Makan / Kafe (Meja)' : 'Resto & Kafe (Meja)'}</span>
-                    </button>
+                <div className="pt-2 border-t border-slate-100 space-y-3">
+                  <div>
+                    <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                      <UtensilsCrossed className="w-4 h-4 text-[#0D9488]" />
+                      <span>Fitur Operasional Layanan &amp; Meja di Kasir</span>
+                    </label>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Aktifkan setiap fitur sesuai kebutuhan operasional toko Anda, terlepas dari kategori usaha yang dipilih.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2.5">
+                    <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-slate-200 hover:border-teal-300 bg-slate-50/50 cursor-pointer">
+                      <div>
+                        <div className="text-xs font-bold text-slate-900">Aktifkan Manajemen Meja</div>
+                        <div className="text-[11px] text-slate-500">
+                          Menampilkan pemilih meja di kasir serta pengelolaan daftar meja per cabang.
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(posSettings.enable_table_management)}
+                        onChange={(e) =>
+                          setPosSettings({
+                            ...posSettings,
+                            enable_table_management: e.target.checked,
+                            enable_fnb_mode: e.target.checked || Boolean(posSettings.enable_dine_in_takeaway),
+                          })
+                        }
+                        className="w-5 h-5 accent-[#0D9488] rounded cursor-pointer shrink-0"
+                      />
+                    </label>
+
+                    <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-slate-200 hover:border-teal-300 bg-slate-50/50 cursor-pointer">
+                      <div>
+                        <div className="text-xs font-bold text-slate-900">Aktifkan Pilihan Dine-In &amp; Takeaway</div>
+                        <div className="text-[11px] text-slate-500">
+                          Menampilkan pilihan jenis pesanan Dine-In atau Takeaway di keranjang kasir (dapat digunakan dengan atau tanpa meja).
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(posSettings.enable_dine_in_takeaway)}
+                        onChange={(e) =>
+                          setPosSettings({
+                            ...posSettings,
+                            enable_dine_in_takeaway: e.target.checked,
+                            enable_fnb_mode: Boolean(posSettings.enable_table_management) || e.target.checked,
+                          })
+                        }
+                        className="w-5 h-5 accent-[#0D9488] rounded cursor-pointer shrink-0"
+                      />
+                    </label>
+
+                    <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-slate-200 hover:border-teal-300 bg-slate-50/50 cursor-pointer">
+                      <div>
+                        <div className="text-xs font-bold text-slate-900">Aktifkan Pengelolaan Pesanan Dapur</div>
+                        <div className="text-[11px] text-slate-500">
+                          Menandai transaksi kasir agar dapat diproses dalam alur pesanan dapur.
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(posSettings.enable_kitchen_orders)}
+                        onChange={(e) =>
+                          setPosSettings({
+                            ...posSettings,
+                            enable_kitchen_orders: e.target.checked,
+                          })
+                        }
+                        className="w-5 h-5 accent-[#0D9488] rounded cursor-pointer shrink-0"
+                      />
+                    </label>
                   </div>
                 </div>
                 )}

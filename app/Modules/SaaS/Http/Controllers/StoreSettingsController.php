@@ -4,6 +4,7 @@ namespace App\Modules\SaaS\Http\Controllers;
 
 use App\Core\Api\ApiResponse;
 use App\Models\User;
+use App\Modules\SaaS\Application\Services\ExperienceConfigurationService;
 use App\Modules\SaaS\Application\Services\TenantAuditLogger;
 use App\Modules\SaaS\Application\Services\TenantEntitlementService;
 use Illuminate\Http\JsonResponse;
@@ -234,9 +235,7 @@ class StoreSettingsController
             'default_opening_cash' => 100000,
         ]);
 
-        $posSettings = $this->getJsonSetting($tenantId, 'store_pos_settings', [
-            'allow_negative_stock' => false,
-        ]);
+        $posSettings = app(ExperienceConfigurationService::class)->getTenantOperationalSettings($tenantId);
 
         $paymentMethods = DB::connection('operational')
             ->table('payment_methods')
@@ -1448,29 +1447,66 @@ class StoreSettingsController
         return ApiResponse::success($validated, 'Pengaturan shift kasir berhasil disimpan.');
     }
 
-    public function updatePosSettings(Request $request): JsonResponse
+    public function updatePosSettings(Request $request, TenantEntitlementService $entitlementService): JsonResponse
     {
         if (!$this->isAdminRole($request)) {
             return $this->forbidNonAdmin();
         }
 
         $tenantId = $this->resolveTenantId($request);
+
+        if (!$entitlementService->hasFeature($tenantId, 'pos.cashier_checkout')) {
+            return ApiResponse::error(
+                title: 'Langganan Tidak Aktif',
+                message: 'Pengaturan operasional kasir tidak dapat diubah karena status langganan tidak aktif.',
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'ERR_SUBSCRIPTION_INACTIVE'
+            );
+        }
+
         $validated = $request->validate([
-            'enable_fnb_mode' => ['required', 'boolean'],
+            'enable_table_management' => ['sometimes', 'boolean'],
+            'enable_dine_in_takeaway' => ['sometimes', 'boolean'],
+            'enable_kitchen_orders' => ['sometimes', 'boolean'],
+            'enable_fnb_mode' => ['sometimes', 'boolean'],
             'enable_multi_unit' => ['required', 'boolean'],
             'recipient_mode' => ['required', 'string', 'in:off,optional,required'],
             'allow_negative_stock' => ['sometimes', 'boolean'],
         ]);
 
-        $oldPos = $this->getJsonSetting($tenantId, 'store_pos_settings', [
-            'enable_fnb_mode' => false,
-            'enable_multi_unit' => false,
-            'recipient_mode' => 'optional',
-            'allow_negative_stock' => false,
-        ]);
+        if (!empty($validated['enable_multi_unit']) && !$entitlementService->hasFeature($tenantId, 'catalog.multi_unit')) {
+            return ApiResponse::error(
+                title: 'Fitur Tidak Termasuk dalam Paket',
+                message: 'Fitur multi-satuan tidak tersedia pada paket langganan Anda.',
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'ERR_FEATURE_NOT_ENTITLED'
+            );
+        }
 
-        $nextPos = array_merge($oldPos, $validated);
-        $nextPos['allow_negative_stock'] = (bool) ($nextPos['allow_negative_stock'] ?? false);
+        $oldPos = app(ExperienceConfigurationService::class)->getTenantOperationalSettings($tenantId);
+
+        $hasLegacyFnb = array_key_exists('enable_fnb_mode', $validated);
+        $enableTableManagement = array_key_exists('enable_table_management', $validated)
+            ? (bool) $validated['enable_table_management']
+            : ($hasLegacyFnb ? (bool) $validated['enable_fnb_mode'] : $oldPos['enable_table_management']);
+        $enableDineInTakeaway = array_key_exists('enable_dine_in_takeaway', $validated)
+            ? (bool) $validated['enable_dine_in_takeaway']
+            : ($hasLegacyFnb ? (bool) $validated['enable_fnb_mode'] : $oldPos['enable_dine_in_takeaway']);
+        $enableKitchenOrders = array_key_exists('enable_kitchen_orders', $validated)
+            ? (bool) $validated['enable_kitchen_orders']
+            : $oldPos['enable_kitchen_orders'];
+
+        $nextPos = [
+            'enable_table_management' => $enableTableManagement,
+            'enable_dine_in_takeaway' => $enableDineInTakeaway,
+            'enable_kitchen_orders' => $enableKitchenOrders,
+            'enable_multi_unit' => (bool) $validated['enable_multi_unit'],
+            'recipient_mode' => (string) $validated['recipient_mode'],
+            'allow_negative_stock' => array_key_exists('allow_negative_stock', $validated)
+                ? (bool) $validated['allow_negative_stock']
+                : $oldPos['allow_negative_stock'],
+            'enable_fnb_mode' => $enableTableManagement || $enableDineInTakeaway,
+        ];
 
         $this->putJsonSetting($tenantId, 'store_pos_settings', $nextPos);
 
@@ -1479,22 +1515,12 @@ class StoreSettingsController
             $tenantId,
             'settings',
             'POS_POLICY_UPDATED',
-            'Memperbarui pengaturan operasional kasir (mode bisnis, multi-satuan, penerima barang, stok minus).',
+            'Memperbarui pengaturan operasional kasir (meja, dine-in/takeaway, dapur, multi-satuan, penerima barang, stok minus).',
             'important',
             'StorePosSetting',
             $tenantId,
-            [
-                'enable_fnb_mode' => (bool) ($oldPos['enable_fnb_mode'] ?? false),
-                'enable_multi_unit' => (bool) ($oldPos['enable_multi_unit'] ?? false),
-                'recipient_mode' => (string) ($oldPos['recipient_mode'] ?? 'optional'),
-                'allow_negative_stock' => (bool) ($oldPos['allow_negative_stock'] ?? false),
-            ],
-            [
-                'enable_fnb_mode' => (bool) $nextPos['enable_fnb_mode'],
-                'enable_multi_unit' => (bool) $nextPos['enable_multi_unit'],
-                'recipient_mode' => (string) $nextPos['recipient_mode'],
-                'allow_negative_stock' => (bool) $nextPos['allow_negative_stock'],
-            ]
+            $oldPos,
+            $nextPos
         );
 
         return ApiResponse::success($nextPos, 'Pengaturan operasional kasir berhasil disimpan.');

@@ -257,13 +257,21 @@ export const PosCashierScreen: React.FC<PosCashierScreenProps> = ({ headerSlot }
     loadProducts();
   }, [loadProducts]);
 
-  const { businessProfile } = useExperience();
+  const { operationalSettings } = useExperience();
   const posSettings = ctx?.pos_settings;
-  const fnbEnabled = businessProfile
-    ? Boolean(businessProfile.features.show_tables || businessProfile.features.show_dine_in)
-    : Boolean(posSettings?.enable_fnb_mode);
-  const recipientMode = posSettings?.recipient_mode || 'optional';
-  const allowNegativeStock = Boolean(posSettings?.allow_negative_stock);
+  const canTableManagement = Boolean(
+    posSettings?.enable_table_management ?? operationalSettings?.enable_table_management ?? false
+  );
+  const canDineInTakeaway = Boolean(
+    posSettings?.enable_dine_in_takeaway ?? operationalSettings?.enable_dine_in_takeaway ?? false
+  );
+  const canKitchenOrders = Boolean(
+    posSettings?.enable_kitchen_orders ?? operationalSettings?.enable_kitchen_orders ?? false
+  );
+  const recipientMode = posSettings?.recipient_mode || operationalSettings?.recipient_mode || 'optional';
+  const allowNegativeStock = Boolean(
+    posSettings?.allow_negative_stock ?? operationalSettings?.allow_negative_stock ?? false
+  );
 
   const categories = useMemo(() => {
     const map = new Map<string, string>();
@@ -431,13 +439,8 @@ export const PosCashierScreen: React.FC<PosCashierScreenProps> = ({ headerSlot }
       setRecipientModalOpen(true);
       return false;
     }
-    if (fnbEnabled && orderType === 'dine_in' && !selectedTable) {
-      notify('error', 'Pilih meja terlebih dahulu untuk pesanan Dine-In.');
-      setTableModalOpen(true);
-      return false;
-    }
     return true;
-  }, [cart.length, activeShift, recipientMode, recipient, fnbEnabled, orderType, selectedTable, notify]);
+  }, [cart.length, activeShift, recipientMode, recipient, notify]);
 
   const openPaymentModal = useCallback(() => {
     if (!validateBeforePayment()) return;
@@ -511,9 +514,9 @@ export const PosCashierScreen: React.FC<PosCashierScreenProps> = ({ headerSlot }
         recipient_name: recipientMode !== 'off' ? recipient?.name : null,
         recipient_phone: recipientMode !== 'off' ? recipient?.phone : null,
         recipient_notes: recipientMode !== 'off' ? recipient?.notes : null,
-        order_type: fnbEnabled ? (orderType === 'pos' ? 'dine_in' : orderType) : 'pos',
-        table_id: fnbEnabled && selectedTable ? selectedTable.id : null,
-        table_number: fnbEnabled && selectedTable ? selectedTable.table_number : null,
+        order_type: canDineInTakeaway ? (orderType === 'pos' ? 'dine_in' : orderType) : 'pos',
+        table_id: canTableManagement && selectedTable ? selectedTable.id : null,
+        table_number: canTableManagement && selectedTable ? selectedTable.table_number : null,
         payments: paymentsList,
         discount_amount: appliedDiscount.type === 'nominal' && discountVal > 0 ? discountVal : undefined,
         discount_percent: appliedDiscount.type === 'percent' && appliedDiscount.value > 0 ? appliedDiscount.value : undefined,
@@ -767,32 +770,34 @@ export const PosCashierScreen: React.FC<PosCashierScreenProps> = ({ headerSlot }
           )}
         </div>
 
-        {fnbEnabled && (
-          <div className="flex items-center gap-1.5">
-            <div className="grid grid-cols-2 bg-white border border-slate-200 rounded-lg p-0.5 text-[11px] font-bold">
-              <button
-                type="button"
-                onClick={() => setOrderType('dine_in')}
-                className={`px-2 py-1 rounded ${
-                  orderType === 'dine_in' || orderType === 'pos' ? 'bg-teal-600 text-white' : 'text-slate-600'
-                }`}
-              >
-                Dine-In
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setOrderType('takeaway');
-                  setSelectedTable(null);
-                }}
-                className={`px-2 py-1 rounded ${
-                  orderType === 'takeaway' ? 'bg-teal-600 text-white' : 'text-slate-600'
-                }`}
-              >
-                Takeaway
-              </button>
-            </div>
-            {(orderType === 'dine_in' || orderType === 'pos') && (
+        {(canDineInTakeaway || canTableManagement || canKitchenOrders) && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {canDineInTakeaway && (
+              <div className="grid grid-cols-2 bg-white border border-slate-200 rounded-lg p-0.5 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setOrderType('dine_in')}
+                  className={`px-2 py-1 rounded ${
+                    orderType === 'dine_in' || orderType === 'pos' ? 'bg-teal-600 text-white' : 'text-slate-600'
+                  }`}
+                >
+                  Dine-In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrderType('takeaway');
+                    setSelectedTable(null);
+                  }}
+                  className={`px-2 py-1 rounded ${
+                    orderType === 'takeaway' ? 'bg-teal-600 text-white' : 'text-slate-600'
+                  }`}
+                >
+                  Takeaway
+                </button>
+              </div>
+            )}
+            {canTableManagement && (!canDineInTakeaway || orderType !== 'takeaway') && (
               <button
                 type="button"
                 onClick={() => setTableModalOpen(true)}
@@ -807,6 +812,11 @@ export const PosCashierScreen: React.FC<PosCashierScreenProps> = ({ headerSlot }
                   {selectedTable ? `Meja ${selectedTable.table_number}` : 'Pilih Meja'}
                 </span>
               </button>
+            )}
+            {canKitchenOrders && (
+              <span className="px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold">
+                Pesanan Dapur
+              </span>
             )}
           </div>
         )}

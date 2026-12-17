@@ -23,6 +23,7 @@ export function useExperience() {
     businessType,
     businessProfile: config?.business_profile ?? null,
     availableBusinessTypes: config?.available_business_types ?? [],
+    operationalSettings: config?.operational_settings ?? null,
     navigation: config?.navigation ?? [],
     hiddenByMode: config?.hidden_by_mode ?? [],
     dashboard: config?.dashboard ?? null,
