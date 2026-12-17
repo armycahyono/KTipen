@@ -106,6 +106,7 @@ export const ktipenProcurementService = {
     po_date?: string;
     discount_amount?: number;
     notes?: string;
+    auto_receive?: boolean;
     items: Array<{
       product_id?: number;
       product_variant_id: number;

@@ -23,6 +23,9 @@ import {
   type CatalogProduct,
   type CatalogUnit,
 } from '../../services/api/ktipenCatalogService';
+import { ktipenInventoryService } from '../../services/api/ktipenInventoryService';
+import { organizationService, type WarehouseItem } from '../../services/api/organizationService';
+import { useExperience } from '../../hooks/useExperience';
 
 type CatalogTab = 'products' | 'categories' | 'units';
 
@@ -30,6 +33,14 @@ const formatIdr = (val: string | number | null | undefined): string => {
   const num = Number(val ?? 0);
   if (!Number.isFinite(num)) return '0';
   return new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 }).format(Math.round(num));
+};
+
+const resolveProductImgUrl = (path?: string | null): string | null => {
+  if (!path) return null;
+  const t = path.trim();
+  if (!t) return null;
+  if (t.startsWith('http://') || t.startsWith('https://')) return t;
+  return `/storage/${t.replace(/^\/+/, '')}`;
 };
 
 const parseIdrInput = (raw: string): string => {
@@ -53,6 +64,7 @@ const extractError = (err: any, fallback: string): string => {
 };
 
 export const CatalogManagementScreen: React.FC = () => {
+  const { businessProfile } = useExperience();
   const [activeTab, setActiveTab] = useState<CatalogTab>('products');
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -76,6 +88,13 @@ export const CatalogManagementScreen: React.FC = () => {
   const [editingProduct, setEditingProduct] = useState<CatalogProduct | null>(null);
   const [savingProduct, setSavingProduct] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [expandedVariantProductIds, setExpandedVariantProductIds] = useState<number[]>([]);
+
+  const toggleVariantExpand = (productId: number) => {
+    setExpandedVariantProductIds((prev) =>
+      prev.includes(productId) ? prev.filter((id) => id !== productId) : [...prev, productId]
+    );
+  };
 
   // Product form fields
   const [pName, setPName] = useState('');
@@ -91,6 +110,20 @@ export const CatalogManagementScreen: React.FC = () => {
   const [pDesc, setPDesc] = useState('');
   const [pActive, setPActive] = useState(true);
   const [pImageFile, setPImageFile] = useState<File | null>(null);
+  const [warehouses, setWarehouses] = useState<WarehouseItem[]>([]);
+  const [pOpeningQty, setPOpeningQty] = useState('');
+  const [pOpeningWarehouseId, setPOpeningWarehouseId] = useState('');
+  const [showCreateConversions, setShowCreateConversions] = useState(false);
+  const [draftConversions, setDraftConversions] = useState<
+    Array<{ unit_id: string; conversion_factor: string; selling_price: string }>
+  >([]);
+
+  // Quick "Isi Stok" modal from product list
+  const [quickStockProduct, setQuickStockProduct] = useState<CatalogProduct | null>(null);
+  const [quickStockQty, setQuickStockQty] = useState('');
+  const [quickStockCost, setQuickStockCost] = useState('');
+  const [quickStockWarehouseId, setQuickStockWarehouseId] = useState('');
+  const [savingQuickStock, setSavingQuickStock] = useState(false);
 
   // Progressive disclosure sub-forms (for editingProduct)
   const [vName, setVName] = useState('');
@@ -177,6 +210,18 @@ export const CatalogManagementScreen: React.FC = () => {
   useEffect(() => {
     loadCategories();
     loadUnits();
+    organizationService
+      .listWarehouses()
+      .then((list) => {
+        const active = (list || []).filter((w) => w.status === 'active');
+        setWarehouses(active);
+        const def = active.find((w) => w.is_default) || active[0];
+        if (def) {
+          setPOpeningWarehouseId((prev) => prev || String(def.id));
+          setQuickStockWarehouseId((prev) => prev || String(def.id));
+        }
+      })
+      .catch(() => {});
   }, [loadCategories, loadUnits]);
 
   useEffect(() => {
@@ -190,7 +235,7 @@ export const CatalogManagementScreen: React.FC = () => {
     setPSku('');
     setPBarcode('');
     setPCategoryId(categories[0]?.id ? String(categories[0].id) : '');
-    setPType('goods');
+    setPType(businessProfile?.features?.default_product_type ?? 'goods');
     setPUnitId(units[0]?.id ? String(units[0].id) : '');
     setPPrice('');
     setPCost('');
@@ -198,6 +243,11 @@ export const CatalogManagementScreen: React.FC = () => {
     setPDesc('');
     setPActive(true);
     setPImageFile(null);
+    setPOpeningQty('');
+    const defWh = warehouses.find((w) => w.is_default) || warehouses[0];
+    setPOpeningWarehouseId(defWh ? String(defWh.id) : '');
+    setShowCreateConversions(false);
+    setDraftConversions([]);
     setShowAdvanced(false);
     setProductModalOpen(true);
   };
@@ -258,8 +308,29 @@ export const CatalogManagementScreen: React.FC = () => {
         setEditingProduct(updated);
         showToast('success', 'Produk berhasil diperbarui.');
       } else {
+        const openQty = toNumericValue(pOpeningQty);
+        if (pType === 'goods' && openQty > 0) {
+          formData.append('opening_stock_qty', String(openQty));
+          if (pOpeningWarehouseId) formData.append('opening_stock_warehouse_id', pOpeningWarehouseId);
+          formData.append('opening_stock_cost', String(toNumericValue(pCost)));
+        }
+        draftConversions
+          .filter((c) => c.unit_id && Number(c.conversion_factor) > 0)
+          .forEach((c, idx) => {
+            formData.append(`unit_conversions[${idx}][unit_id]`, c.unit_id);
+            formData.append(`unit_conversions[${idx}][conversion_factor]`, c.conversion_factor);
+            if (c.selling_price.trim()) {
+              formData.append(`unit_conversions[${idx}][selling_price]`, String(toNumericValue(c.selling_price)));
+            }
+          });
+
         await ktipenCatalogService.createProduct(formData);
-        showToast('success', 'Produk berhasil ditambahkan.');
+        showToast(
+          'success',
+          openQty > 0
+            ? 'Produk & stok awal berhasil disimpan. Siap dijual di Kasir!'
+            : 'Produk berhasil ditambahkan.'
+        );
         setProductModalOpen(false);
       }
       await loadProducts();
@@ -267,6 +338,46 @@ export const CatalogManagementScreen: React.FC = () => {
       showToast('error', extractError(err, 'Gagal menyimpan produk.'));
     } finally {
       setSavingProduct(false);
+    }
+  };
+
+  const openQuickStock = (prod: CatalogProduct) => {
+    const def = prod.variants?.find((v) => v.is_default) || prod.variants?.[0];
+    setQuickStockProduct(prod);
+    setQuickStockQty('');
+    setQuickStockCost(def && Number(def.cost_price) > 0 ? formatIdr(def.cost_price) : '');
+    const defWh = warehouses.find((w) => w.is_default) || warehouses[0];
+    setQuickStockWarehouseId((prev) => prev || (defWh ? String(defWh.id) : ''));
+  };
+
+  const handleSaveQuickStock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickStockProduct || !quickStockWarehouseId) return;
+    const qty = Number(quickStockQty);
+    if (!qty || qty <= 0) {
+      showToast('error', 'Jumlah stok harus lebih dari 0.');
+      return;
+    }
+    const defVar = quickStockProduct.variants?.find((v) => v.is_default) || quickStockProduct.variants?.[0];
+    if (!defVar) return;
+
+    setSavingQuickStock(true);
+    try {
+      await ktipenInventoryService.createOpeningStock({
+        warehouse_id: Number(quickStockWarehouseId),
+        product_id: quickStockProduct.id,
+        product_variant_id: defVar.id,
+        quantity: qty,
+        unit_cost: toNumericValue(quickStockCost),
+        notes: 'Isi stok cepat dari daftar Produk',
+      });
+      showToast('success', `Stok awal ${quickStockProduct.product_name} (+${qty}) berhasil disimpan.`);
+      setQuickStockProduct(null);
+      await loadProducts();
+    } catch (err) {
+      showToast('error', extractError(err, 'Gagal mengisi stok awal.'));
+    } finally {
+      setSavingQuickStock(false);
     }
   };
 
@@ -679,41 +790,122 @@ export const CatalogManagementScreen: React.FC = () => {
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-[12px] font-semibold text-slate-600">
+                      <th className="py-2.5 px-3 w-12 text-center">No</th>
+                      <th className="py-2.5 px-3 w-16">Foto</th>
                       <th className="py-2.5 px-3">Produk</th>
                       <th className="py-2.5 px-3">SKU</th>
                       <th className="py-2.5 px-3">Kategori</th>
+                      <th className="py-2.5 px-3 text-right">Harga Beli Rata²</th>
                       <th className="py-2.5 px-3 text-right">Harga Jual</th>
-                      <th className="py-2.5 px-3">Satuan</th>
+                      <th className="py-2.5 px-3">Stok</th>
                       <th className="py-2.5 px-3">Status</th>
                       <th className="py-2.5 px-3 text-right">Aksi</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-[14px]">
-                    {products.map((prod) => {
+                    {products.map((prod, idx) => {
                       const def = prod.variants?.find((v) => v.is_default) || prod.variants?.[0];
                       const variantCount = prod.variants?.length || 1;
+                      const avgCost = Number(prod.average_cost) > 0 ? prod.average_cost : (def?.cost_price ?? 0);
+                      const baseUnitSym = prod.base_unit?.symbol || 'PCS';
+                      const activeUnits = (prod.unit_conversions || []).filter((u) => u.is_active !== false);
+                      const variants = prod.variants || [];
+                      const isExpanded = expandedVariantProductIds.includes(prod.id);
+                      const rowNumber = (page - 1) * 20 + idx + 1;
+                      const imgUrl = resolveProductImgUrl(prod.image_path);
                       return (
-                        <tr key={prod.id} className="hover:bg-slate-50/70">
-                          <td className="py-2.5 px-3">
-                            <div className="font-medium text-slate-900">{prod.product_name}</div>
-                            <div className="text-[12px] text-slate-500 flex items-center gap-2">
-                              <span>{prod.product_code}</span>
-                              <span>•</span>
-                              <span>{prod.product_type === 'service' ? 'Jasa' : 'Barang'}</span>
-                              {variantCount > 1 && (
-                                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px]">
-                                  {variantCount} varian
-                                </span>
-                              )}
-                            </div>
-                          </td>
+                        <React.Fragment key={prod.id}>
+                          <tr className="hover:bg-slate-50/70">
+                            <td className="py-2.5 px-3 text-center text-[13px] font-semibold text-slate-500 tabular-nums">
+                              {rowNumber}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div className="w-10 h-10 rounded-lg bg-slate-100 border border-slate-200 overflow-hidden flex items-center justify-center">
+                                {imgUrl ? (
+                                  <img
+                                    src={imgUrl}
+                                    alt={prod.product_name}
+                                    onError={(e) => {
+                                      e.currentTarget.style.display = 'none';
+                                    }}
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <Package className="w-4 h-4 text-slate-300" />
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div className="font-medium text-slate-900">{prod.product_name}</div>
+                              <div className="text-[12px] text-slate-500 flex items-center gap-2">
+                                <span>{prod.product_code}</span>
+                                <span>•</span>
+                                <span>{prod.product_type === 'service' ? 'Jasa' : 'Barang'}</span>
+                                {variantCount > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleVariantExpand(prod.id)}
+                                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 text-[11px] font-semibold cursor-pointer"
+                                    title="Klik untuk lihat detail harga & stok semua varian"
+                                  >
+                                    {isExpanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                                    <span>{variantCount} varian</span>
+                                  </button>
+                                )}
+                              </div>
+                            </td>
                           <td className="py-2.5 px-3 text-[13px] text-slate-700 font-mono">{def?.sku || '-'}</td>
                           <td className="py-2.5 px-3 text-[13px] text-slate-600">{prod.category?.name || '-'}</td>
-                          <td className="py-2.5 px-3 text-right font-semibold text-slate-900 tabular-nums">
-                            Rp {formatIdr(def?.selling_price)}
+                          <td className="py-2.5 px-3 text-right text-[13px] font-medium text-slate-700 tabular-nums">
+                            {prod.product_type === 'service' ? '-' : `Rp ${formatIdr(avgCost)}`}
                           </td>
-                          <td className="py-2.5 px-3 text-[13px] text-slate-600">
-                            {prod.base_unit?.symbol || '-'}
+                          <td className="py-2.5 px-3 text-right tabular-nums">
+                            <div className="font-semibold text-slate-900">
+                              Rp {formatIdr(def?.selling_price)}{' '}
+                              <span className="text-[11px] font-normal text-slate-500">/ {baseUnitSym}</span>
+                            </div>
+                            {activeUnits.length > 0 && (
+                              <div className="mt-1 space-y-0.5">
+                                {activeUnits.map((u) => {
+                                  const factor = Math.max(1, Number(u.conversion_factor || 1));
+                                  const hasCustomPrice = u.selling_price !== null && Number(u.selling_price) > 0;
+                                  const unitPrice = hasCustomPrice
+                                    ? Number(u.selling_price)
+                                    : Number(def?.selling_price ?? 0) * factor;
+                                  const perBasePrice = Math.round(unitPrice / factor);
+                                  return (
+                                    <div key={u.id} className="text-[11px] text-slate-500 flex items-center justify-end gap-1.5">
+                                      <span>
+                                        {u.unit?.symbol || u.unit?.name || 'Unit'} ({formatIdr(factor)} {baseUnitSym}):
+                                      </span>
+                                      <span className={`font-semibold ${hasCustomPrice ? 'text-teal-700' : 'text-slate-400'}`}>
+                                        Rp {formatIdr(unitPrice)}
+                                      </span>
+                                      {hasCustomPrice && (
+                                        <span className="text-[10px] text-slate-400">
+                                          (@ Rp {formatIdr(perBasePrice)})
+                                        </span>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-[13px] text-slate-600 tabular-nums">
+                            {prod.product_type === 'service' || !prod.track_inventory ? (
+                              <span className="text-sky-700 text-[12px] font-medium">Jasa</span>
+                            ) : (
+                              <span
+                                className={`px-2 py-0.5 rounded text-[12px] font-semibold ${
+                                  Number(prod.total_stock ?? 0) <= 0
+                                    ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                    : 'bg-slate-100 text-slate-700'
+                                }`}
+                              >
+                                {formatIdr(prod.total_stock ?? 0)} {prod.base_unit?.symbol || 'PCS'}
+                              </span>
+                            )}
                           </td>
                           <td className="py-2.5 px-3">
                             <span
@@ -726,6 +918,16 @@ export const CatalogManagementScreen: React.FC = () => {
                           </td>
                           <td className="py-2.5 px-3 text-right">
                             <div className="inline-flex items-center gap-1">
+                              {prod.product_type === 'goods' && prod.track_inventory && (
+                                <button
+                                  type="button"
+                                  onClick={() => openQuickStock(prod)}
+                                  title="Tambah Stok"
+                                  className="h-9 px-2.5 rounded-lg bg-teal-50 text-teal-700 hover:bg-teal-100 border border-teal-200 text-[12px] font-bold inline-flex items-center cursor-pointer"
+                                >
+                                  + Stok
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => openEditProduct(prod)}
@@ -753,6 +955,65 @@ export const CatalogManagementScreen: React.FC = () => {
                             </div>
                           </td>
                         </tr>
+                        {isExpanded && variantCount > 1 && (
+                          <tr className="bg-slate-50/80">
+                            <td colSpan={10} className="px-4 py-2.5">
+                              <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+                                <table className="w-full text-left border-collapse text-[12px]">
+                                  <thead>
+                                    <tr className="bg-slate-100/80 border-b border-slate-200 text-slate-600 font-semibold">
+                                      <th className="py-1.5 px-3">Nama Varian</th>
+                                      <th className="py-1.5 px-3">SKU</th>
+                                      <th className="py-1.5 px-3 text-right">Harga Beli Rata²</th>
+                                      <th className="py-1.5 px-3 text-right">Harga Jual</th>
+                                      <th className="py-1.5 px-3 text-right">Stok</th>
+                                      <th className="py-1.5 px-3 text-center">Status</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100">
+                                    {variants.map((v) => {
+                                      const vAvgCost = Number(v.average_cost) > 0 ? v.average_cost : (v.cost_price ?? 0);
+                                      return (
+                                        <tr key={v.id} className="hover:bg-slate-50/60">
+                                          <td className="py-1.5 px-3 font-medium text-slate-900">
+                                            {v.variant_name}
+                                            {v.is_default && (
+                                              <span className="ml-1.5 px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 text-[10px] font-bold">
+                                                Utama
+                                              </span>
+                                            )}
+                                          </td>
+                                          <td className="py-1.5 px-3 font-mono text-slate-600">{v.sku || '-'}</td>
+                                          <td className="py-1.5 px-3 text-right tabular-nums text-slate-700">
+                                            {prod.product_type === 'service' ? '-' : `Rp ${formatIdr(vAvgCost)}`}
+                                          </td>
+                                          <td className="py-1.5 px-3 text-right tabular-nums font-semibold text-teal-700">
+                                            Rp {formatIdr(v.selling_price)}
+                                          </td>
+                                          <td className="py-1.5 px-3 text-right tabular-nums font-semibold text-slate-700">
+                                            {prod.product_type === 'service' || !prod.track_inventory
+                                              ? 'Jasa'
+                                              : `${formatIdr(v.stock ?? 0)} ${v.base_unit?.symbol || baseUnitSym}`}
+                                          </td>
+                                          <td className="py-1.5 px-3 text-center">
+                                            <span
+                                              className={`inline-flex px-1.5 py-0.5 rounded-full text-[10px] font-medium ${
+                                                v.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'
+                                              }`}
+                                            >
+                                              {v.is_active ? 'Aktif' : 'Nonaktif'}
+                                            </span>
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
                       );
                     })}
                   </tbody>
@@ -784,6 +1045,15 @@ export const CatalogManagementScreen: React.FC = () => {
                         </div>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
+                        {prod.product_type === 'goods' && prod.track_inventory && (
+                          <button
+                            type="button"
+                            onClick={() => openQuickStock(prod)}
+                            className="h-10 px-2.5 rounded-lg bg-teal-50 text-teal-700 border border-teal-200 text-[11px] font-bold inline-flex items-center"
+                          >
+                            + Stok
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => openEditProduct(prod)}
@@ -1136,6 +1406,139 @@ export const CatalogManagementScreen: React.FC = () => {
                   <span>Produk Aktif</span>
                 </label>
               </div>
+
+              {pType === 'goods' && !editingProduct && (
+                <div className="p-3 rounded-xl bg-teal-50/70 border border-teal-200 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[13px] font-bold text-teal-900">
+                      Stok Awal Saat Ini (Opsional)
+                    </span>
+                    <span className="text-[11px] text-teal-700">
+                      Isi jika barang sudah ada di rak/gudang
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[12px] font-medium text-slate-700 mb-1">
+                        Jumlah Stok Awal
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={pOpeningQty}
+                        onChange={(e) => setPOpeningQty(parseIdrInput(e.target.value))}
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-[14px] tabular-nums focus:outline-none focus:border-teal-600"
+                        placeholder="0 (kosongkan jika belum ada)"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[12px] font-medium text-slate-700 mb-1">
+                        Gudang Tujuan
+                      </label>
+                      <select
+                        value={pOpeningWarehouseId}
+                        onChange={(e) => setPOpeningWarehouseId(e.target.value)}
+                        className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-[14px] focus:outline-none focus:border-teal-600"
+                      >
+                        {warehouses.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {!editingProduct && (
+                <div className="border-t border-slate-200 pt-3 space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowCreateConversions((v) => !v)}
+                    className="text-[13px] font-semibold text-teal-700 hover:underline inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>
+                      {showCreateConversions
+                        ? 'Tutup Satuan Alternatif'
+                        : 'Tambah Satuan Alternatif (mis. Dus / Pak) — Opsional'}
+                    </span>
+                  </button>
+                  {showCreateConversions && (
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                      {draftConversions.map((conv, idx) => (
+                        <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                          <select
+                            value={conv.unit_id}
+                            onChange={(e) =>
+                              setDraftConversions((prev) =>
+                                prev.map((c, i) => (i === idx ? { ...c, unit_id: e.target.value } : c))
+                              )
+                            }
+                            className="col-span-4 h-9 px-2 rounded-lg border border-slate-300 bg-white text-[13px]"
+                          >
+                            <option value="">Pilih Satuan</option>
+                            {units.map((u) => (
+                              <option key={u.id} value={u.id}>
+                                {u.symbol} - {u.name}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            type="number"
+                            min="0.01"
+                            step="any"
+                            value={conv.conversion_factor}
+                            onChange={(e) =>
+                              setDraftConversions((prev) =>
+                                prev.map((c, i) => (i === idx ? { ...c, conversion_factor: e.target.value } : c))
+                              )
+                            }
+                            placeholder="Isi (mis. 12)"
+                            className="col-span-3 h-9 px-2 rounded-lg border border-slate-300 bg-white text-[13px] tabular-nums"
+                          />
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={conv.selling_price}
+                            onChange={(e) =>
+                              setDraftConversions((prev) =>
+                                prev.map((c, i) =>
+                                  i === idx ? { ...c, selling_price: parseIdrInput(e.target.value) } : c
+                                )
+                              )
+                            }
+                            placeholder="Harga jual satuan ini"
+                            className="col-span-4 h-9 px-2 rounded-lg border border-slate-300 bg-white text-[13px] tabular-nums"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDraftConversions((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="col-span-1 h-9 rounded-lg text-rose-600 hover:bg-rose-50 inline-flex items-center justify-center"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraftConversions((prev) => [
+                            ...prev,
+                            { unit_id: '', conversion_factor: '12', selling_price: '' },
+                          ])
+                        }
+                        className="h-8 px-3 rounded-lg border border-teal-300 bg-white text-teal-700 text-[12px] font-semibold inline-flex items-center gap-1"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Baris Satuan
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Progressive Disclosure: Variants, Unit Conversions, Barcodes */}
               {editingProduct && (
@@ -1504,6 +1907,75 @@ export const CatalogManagementScreen: React.FC = () => {
                 </button>
                 <button type="submit" disabled={savingUnit} className="h-10 px-4 rounded-lg bg-teal-600 text-white text-[14px] font-medium">
                   {savingUnit ? 'Menyimpan...' : 'Simpan'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* QUICK ISI STOK MODAL */}
+      {quickStockProduct && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-xl overflow-hidden shadow-2xl">
+            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h2 className="text-[16px] font-bold text-slate-900">Isi Stok Awal</h2>
+                <p className="text-[12px] text-slate-500">{quickStockProduct.product_name}</p>
+              </div>
+              <button type="button" onClick={() => setQuickStockProduct(null)} className="h-8 w-8 inline-flex items-center justify-center text-slate-500">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveQuickStock} className="p-4 space-y-3">
+              <div>
+                <label className="block text-[13px] font-medium text-slate-700 mb-1">Gudang Tujuan *</label>
+                <select
+                  required
+                  value={quickStockWarehouseId}
+                  onChange={(e) => setQuickStockWarehouseId(e.target.value)}
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 text-[14px] bg-white"
+                >
+                  {warehouses.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[13px] font-medium text-slate-700 mb-1">
+                  Jumlah Stok ({quickStockProduct.base_unit?.symbol || 'PCS'}) *
+                </label>
+                <input
+                  type="number"
+                  required
+                  min="0.01"
+                  step="any"
+                  value={quickStockQty}
+                  onChange={(e) => setQuickStockQty(e.target.value)}
+                  placeholder="Contoh: 24"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 text-[14px] tabular-nums"
+                  autoFocus
+                />
+              </div>
+              <div>
+                <label className="block text-[13px] font-medium text-slate-700 mb-1">Harga Modal per Satuan (Rp)</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={quickStockCost}
+                  onChange={(e) => setQuickStockCost(parseIdrInput(e.target.value))}
+                  placeholder="0"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 text-[14px] tabular-nums"
+                />
+              </div>
+              <div className="pt-2 border-t border-slate-200 flex justify-end gap-2">
+                <button type="button" onClick={() => setQuickStockProduct(null)} className="h-10 px-4 rounded-lg border border-slate-300 text-[14px]">
+                  Batal
+                </button>
+                <button type="submit" disabled={savingQuickStock} className="h-10 px-4 rounded-lg bg-teal-600 text-white text-[14px] font-bold">
+                  {savingQuickStock ? 'Menyimpan...' : 'Simpan Stok'}
                 </button>
               </div>
             </form>

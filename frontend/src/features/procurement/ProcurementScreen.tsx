@@ -234,8 +234,7 @@ export const ProcurementScreen: React.FC = () => {
 
   const draftTotal = useMemo(() => lines.reduce((acc, l) => acc + l.quantity * l.unit_cost, 0), [lines]);
 
-  const handleSavePurchase = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const savePurchase = async (autoReceive: boolean) => {
     if (!pBranchId || !pWarehouseId || !pSupplierId || lines.length === 0) {
       notify('error', 'Lengkapi supplier, cabang, gudang, dan minimal 1 item.');
       return;
@@ -247,6 +246,7 @@ export const ProcurementScreen: React.FC = () => {
         warehouse_id: Number(pWarehouseId),
         supplier_id: Number(pSupplierId),
         notes: pNotes.trim() || undefined,
+        auto_receive: autoReceive,
         items: lines.map((l) => ({
           product_id: l.product_id,
           product_variant_id: l.product_variant_id,
@@ -258,13 +258,23 @@ export const ProcurementScreen: React.FC = () => {
       setPoModalOpen(false);
       setLines([]);
       setPNotes('');
-      notify('success', 'Draft pembelian berhasil dibuat.');
+      notify(
+        'success',
+        autoReceive
+          ? 'Pembelian disimpan dan stok gudang otomatis bertambah.'
+          : 'Draft pembelian berhasil dibuat.'
+      );
       await loadPurchases();
     } catch (err) {
-      notify('error', extractErr(err, 'Gagal menyimpan draft pembelian.'));
+      notify('error', extractErr(err, 'Gagal menyimpan pembelian.'));
     } finally {
       setSavingPo(false);
     }
+  };
+
+  const handleSavePurchase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await savePurchase(true);
   };
 
   const handleReceive = async (po: PurchaseOrderRow) => {
@@ -632,7 +642,10 @@ export const ProcurementScreen: React.FC = () => {
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="bg-white w-full sm:max-w-xl rounded-t-2xl sm:rounded-xl overflow-hidden max-h-[90vh] flex flex-col">
             <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-              <h2 className="text-[17px] font-bold">Buat Draft Pembelian</h2>
+              <div>
+                <h2 className="text-[17px] font-bold">Catat Pembelian Barang</h2>
+                <p className="text-[11px] text-slate-500">Pilih supplier, barang, jumlah & harga beli — stok otomatis bertambah.</p>
+              </div>
               <button type="button" onClick={() => setPoModalOpen(false)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleSavePurchase} className="p-4 space-y-3 overflow-y-auto">
@@ -691,11 +704,25 @@ export const ProcurementScreen: React.FC = () => {
 
               <input type="text" value={pNotes} onChange={(e) => setPNotes(e.target.value)} placeholder="Catatan pembelian (opsional)" className="w-full h-10 px-3 rounded-lg border border-slate-300 text-[14px]" />
 
-              <div className="flex justify-between items-center pt-2 border-t border-slate-200">
+              <div className="flex flex-wrap justify-between items-center gap-2 pt-2 border-t border-slate-200">
                 <div className="text-[15px] font-bold tabular-nums">Total: <span className="text-teal-700">{fmtIdr(draftTotal)}</span></div>
-                <button type="submit" disabled={savingPo || lines.length === 0} className="h-10 px-4 rounded-lg bg-teal-600 disabled:opacity-40 text-white text-[14px] font-semibold">
-                  {savingPo ? 'Menyimpan...' : 'Simpan Draft'}
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => savePurchase(false)}
+                    disabled={savingPo || lines.length === 0}
+                    className="h-10 px-3.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-[13px] font-semibold"
+                  >
+                    Simpan Draft
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingPo || lines.length === 0}
+                    className="h-10 px-4 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-40 text-white text-[14px] font-bold"
+                  >
+                    {savingPo ? 'Menyimpan...' : 'Simpan & Tambah Stok'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>

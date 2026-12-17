@@ -5,11 +5,14 @@ namespace App\Modules\Catalog\Http\Controllers;
 use App\Core\Api\ApiResponse;
 use App\Core\Tenancy\TenantContext;
 use App\Http\Controllers\Controller;
+use App\Core\Authorization\PermissionService;
 use App\Modules\Catalog\Application\Services\ProductService;
 use App\Modules\Catalog\Http\Controllers\Concerns\AuthorizesCatalog;
+use App\Modules\Inventory\Application\Services\StockLedgerService;
 use App\Modules\SaaS\Application\Services\TenantEntitlementService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -129,6 +132,9 @@ class ProductController extends Controller
             'unit_conversions.*.unit_id' => ['required_with:unit_conversions', 'integer', 'min:1'],
             'unit_conversions.*.conversion_factor' => ['required_with:unit_conversions', 'numeric', 'gt:0'],
             'unit_conversions.*.selling_price' => ['nullable', 'numeric', 'min:0'],
+            'opening_stock_qty' => ['nullable', 'numeric', 'min:0'],
+            'opening_stock_warehouse_id' => ['nullable', 'integer', 'min:1'],
+            'opening_stock_cost' => ['nullable', 'numeric', 'min:0'],
         ]);
 
         $product = $this->productService->create(
@@ -136,6 +142,74 @@ class ProductController extends Controller
             data: $validated,
             image: $request->file('image')
         );
+
+        $openingQty = (float) ($validated['opening_stock_qty'] ?? 0);
+        if ($openingQty > 0 && $product->product_type === 'goods' && $product->track_inventory) {
+            $user = $request->user('sanctum') ?? $request->user();
+            $ctx = app(PermissionService::class)->resolveAccessContext((int) $user->id, $tenantId);
+            $canStockIn = $ctx->isOwner || $ctx->hasPermission('inventory.stock_in') || $ctx->hasPermission('inventory.manage');
+
+            $allowedWarehouseIds = [];
+            if ($canStockIn) {
+                if ($ctx->isOwner) {
+                    $allowedWarehouseIds = DB::connection('operational')
+                        ->table('warehouses')
+                        ->where('tenant_id', $tenantId)
+                        ->where('status', 'active')
+                        ->pluck('id')
+                        ->map(fn ($id) => (int) $id)
+                        ->all();
+                } else {
+                    $allowedWarehouseIds = DB::connection('operational')
+                        ->table('user_warehouse_access as uwa')
+                        ->join('warehouses as w', 'w.id', '=', 'uwa.warehouse_id')
+                        ->where('uwa.tenant_id', $tenantId)
+                        ->where('uwa.user_id', (int) $user->id)
+                        ->where('w.tenant_id', $tenantId)
+                        ->where('w.status', 'active')
+                        ->pluck('uwa.warehouse_id')
+                        ->map(fn ($id) => (int) $id)
+                        ->all();
+                }
+            }
+
+            $requestedWhId = !empty($validated['opening_stock_warehouse_id'])
+                ? (int) $validated['opening_stock_warehouse_id']
+                : null;
+
+            $targetWhId = null;
+            if ($requestedWhId !== null && in_array($requestedWhId, $allowedWarehouseIds, true)) {
+                $targetWhId = $requestedWhId;
+            } elseif (!empty($allowedWarehouseIds)) {
+                $targetWhId = (int) (DB::connection('operational')
+                    ->table('warehouses')
+                    ->where('tenant_id', $tenantId)
+                    ->whereIn('id', $allowedWarehouseIds)
+                    ->where('status', 'active')
+                    ->orderByDesc('is_default')
+                    ->orderBy('id')
+                    ->value('id') ?? $allowedWarehouseIds[0]);
+            }
+
+            if ($targetWhId !== null) {
+                $defaultVariant = $product->variants->firstWhere('is_default', true) ?? $product->variants->first();
+                if ($defaultVariant) {
+                    app(StockLedgerService::class)->recordOpeningStock(
+                        tenantId: $tenantId,
+                        warehouseId: $targetWhId,
+                        productId: (int) $product->id,
+                        variantId: (int) $defaultVariant->id,
+                        quantity: $openingQty,
+                        unitCost: (float) ($validated['opening_stock_cost'] ?? $validated['cost_price'] ?? 0),
+                        unitId: $product->base_unit_id ? (int) $product->base_unit_id : null,
+                        branchId: $request->header('X-Branch-Id') ? (int) $request->header('X-Branch-Id') : null,
+                        userId: (int) $user->id,
+                        notes: 'Stok awal saat tambah produk'
+                    );
+                    $product->setAttribute('total_stock', number_format($openingQty, 4, '.', ''));
+                }
+            }
+        }
 
         return ApiResponse::success($product, 'Produk berhasil ditambahkan.', 201);
     }

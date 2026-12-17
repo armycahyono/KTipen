@@ -333,4 +333,102 @@ class PostPhase13PosAuditTest extends TestCase
         auth()->forgetGuards();
         $this->withHeaders($headersB)->getJson("/api/v1/customers/{$custA['id']}/recipients")->assertStatus(404);
     }
+
+    public function test_umkm_one_step_product_opening_stock_and_auto_receive_purchase(): void
+    {
+        $a = $this->provisionTenant('umkm_flow');
+        $tenantId = (int) $a['tenant']->id;
+        $branchId = (int) $a['branch']->id;
+        $whId = (int) $a['warehouse']->id;
+        $headers = $this->headers($a['token'], $tenantId, $branchId);
+
+        $unitsData = $this->withHeaders($headers)->getJson('/api/v1/units')->assertStatus(200)->json('data');
+        $units = is_array($unitsData['items'] ?? null) ? $unitsData['items'] : (is_array($unitsData) ? $unitsData : []);
+        $pcs = collect($units)->firstWhere('symbol', 'PCS') ?? $units[0] ?? null;
+        if (!$pcs) {
+            $pcs = $this->withHeaders($headers)->postJson('/api/v1/units', [
+                'symbol' => 'PCS',
+                'name' => 'Pieces',
+                'category' => 'quantity',
+            ])->assertStatus(201)->json('data');
+        }
+        $pcsId = (int) $pcs['id'];
+        $dusUnit = $this->withHeaders($headers)->postJson('/api/v1/units', [
+            'symbol' => 'DUS',
+            'name' => 'Dus',
+            'category' => 'quantity',
+        ])->assertStatus(201)->json('data');
+
+        // 1. Create product with inline opening stock & inline unit conversion in 1 request
+        $prodRes = $this->withHeaders($headers)->postJson('/api/v1/products', [
+            'product_name' => 'Air Mineral 600ml',
+            'sku' => 'AM-600',
+            'product_type' => 'goods',
+            'base_unit_id' => $pcsId,
+            'selling_price' => 4000,
+            'cost_price' => 2500,
+            'track_inventory' => true,
+            'opening_stock_qty' => 24,
+            'opening_stock_warehouse_id' => $whId,
+            'opening_stock_cost' => 2500,
+            'unit_conversions' => [
+                [
+                    'unit_id' => (int) $dusUnit['id'],
+                    'conversion_factor' => 24,
+                    'selling_price' => 90000,
+                ],
+            ],
+        ])->assertStatus(201)->json('data');
+
+        $productId = (int) $prodRes['id'];
+        $this->assertSame('24.0000', (string) $prodRes['total_stock']);
+        $this->assertCount(1, $prodRes['unit_conversions'] ?? []);
+
+        // 2. Product list endpoint includes total_stock
+        $listItems = $this->withHeaders($headers)->getJson('/api/v1/products')->assertStatus(200)->json('data.items');
+        $listed = collect($listItems)->firstWhere('id', $productId);
+        $this->assertNotNull($listed);
+        $this->assertSame('24.0000', (string) $listed['total_stock']);
+
+        // 3. Create supplier and 1-step purchase with auto_receive = true (1 Dus = 24 Pcs @ 66000 -> 2750/pcs)
+        $supplier = $this->withHeaders($headers)->postJson('/api/v1/suppliers', [
+            'name' => 'Agen Sumber Segar',
+            'phone' => '08123456789',
+        ])->assertStatus(201)->json('data');
+
+        $purchase = $this->withHeaders($headers)->postJson('/api/v1/purchases', [
+            'branch_id' => $branchId,
+            'warehouse_id' => $whId,
+            'supplier_id' => (int) $supplier['id'],
+            'auto_receive' => true,
+            'items' => [
+                [
+                    'product_id' => $productId,
+                    'unit_id' => (int) $dusUnit['id'],
+                    'quantity' => 1,
+                    'unit_cost' => 66000,
+                ],
+            ],
+        ])->assertStatus(201)->json('data');
+
+        $this->assertSame('received', (string) $purchase['status']);
+
+        $variantId = (int) ($prodRes['variants'][0]['id'] ?? 0);
+        $bal = DB::connection('operational')->table('inventory_balances')
+            ->where('tenant_id', $tenantId)
+            ->where('warehouse_id', $whId)
+            ->where('product_variant_id', $variantId)
+            ->first();
+        $this->assertNotNull($bal);
+        $this->assertSame('48.0000', (string) $bal->on_hand_qty);
+
+        $costBal = DB::connection('operational')->table('inventory_cost_balances')
+            ->where('tenant_id', $tenantId)
+            ->where('warehouse_id', $whId)
+            ->where('product_variant_id', $variantId)
+            ->first();
+        $this->assertNotNull($costBal);
+        // Moving average: (24 * 2500 + 24 * 2750) / 48 = 2625
+        $this->assertSame('2625.0000', (string) $costBal->average_unit_cost);
+    }
 }

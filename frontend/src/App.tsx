@@ -680,6 +680,19 @@ export const App: React.FC = () => {
     ? impersonatedTenant.name
     : currentUser?.store || 'KTipen Store';
 
+  const businessHeaderEl = (
+    <BusinessHeader
+      activeTab={activeTab}
+      activeTabTitle={activeTabTitle}
+      tenantName={effectiveTenantName}
+      onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+      onOpenLoginModal={() => setIsLoginModalOpen(true)}
+      currentUser={currentUser}
+      onLogout={handleLogout}
+      onSelectTab={navigateToBusinessTab}
+    />
+  );
+
   const businessScreenContent = (
     <>
       {activeTab === 'dashboard' && (
@@ -688,7 +701,7 @@ export const App: React.FC = () => {
           onOpenReports={() => navigateToBusinessTab('reports')}
         />
       )}
-      {activeTab === 'pos' && <PosCashierScreen />}
+      {activeTab === 'pos' && <PosCashierScreen headerSlot={businessHeaderEl} />}
       {activeTab === 'sales_history' && <SalesHistoryScreen />}
       {activeTab === 'catalog' && <CatalogManagementScreen />}
       {activeTab === 'inventory' && <InventoryScreen />}
@@ -721,17 +734,8 @@ export const App: React.FC = () => {
         <SupportModeBanner />
         <SubscriptionBanner onOpenSubscriptionTab={() => navigateToBusinessTab('store_settings')} />
 
-        {/* Unified Responsive Shell (Desktop, Tablet & Mobile) */}
-        <BusinessHeader
-          activeTab={activeTab}
-          activeTabTitle={activeTabTitle}
-          tenantName={effectiveTenantName}
-          onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
-          onOpenLoginModal={() => setIsLoginModalOpen(true)}
-          currentUser={currentUser}
-          onLogout={handleLogout}
-          onSelectTab={navigateToBusinessTab}
-        />
+        {/* Unified Responsive Shell (Desktop, Tablet & Mobile) — on POS, header lives inside left column */}
+        {activeTab !== 'pos' && businessHeaderEl}
 
         <div className="flex-1 flex overflow-hidden min-h-0">
           {activeTab !== 'pos' && (

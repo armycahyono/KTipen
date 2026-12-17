@@ -8,9 +8,14 @@ import {
   Briefcase,
   Building2,
   AlertCircle,
+  Lock,
+  Store,
+  UtensilsCrossed,
+  Shirt,
+  Wrench,
 } from 'lucide-react';
 import { useExperience } from '../../hooks/useExperience';
-import type { ExperienceModeCode } from '../../services/api/experienceService';
+import type { BusinessTypeCode, ExperienceModeCode } from '../../services/api/experienceService';
 
 const MODE_META: Record<
   ExperienceModeCode,
@@ -66,13 +71,64 @@ export const ExperienceSettingsTab: React.FC<{
   const {
     config,
     mode: currentMode,
+    businessType: currentBusinessType,
+    availableBusinessTypes,
     availableModes,
     canManageExperience,
     isLoading,
     isUpdating,
     refresh,
     updateMode,
+    updateBusinessType,
   } = useExperience();
+
+  const BUSINESS_TYPE_FALLBACK: Array<{
+    code: BusinessTypeCode;
+    name: string;
+    tagline: string;
+    Icon: any;
+  }> = [
+    {
+      code: 'retail',
+      name: 'Toko Retail, Kelontong & Grosir',
+      tagline: 'Scan barcode cepat & harga grosir multi-satuan',
+      Icon: Store,
+    },
+    {
+      code: 'fnb',
+      name: 'Kuliner, Kafe & Restoran',
+      tagline: 'Manajemen meja, dine-in/takeaway & pesanan dapur',
+      Icon: UtensilsCrossed,
+    },
+    {
+      code: 'fashion',
+      name: 'Fashion, Sepatu & Kosmetik',
+      tagline: 'Varian ukuran & warna dengan stok per varian',
+      Icon: Shirt,
+    },
+    {
+      code: 'services',
+      name: 'Usaha Jasa & Layanan',
+      tagline: 'Transaksi layanan jasa tanpa potong stok wajib',
+      Icon: Wrench,
+    },
+  ];
+
+  const handleSelectBusinessType = async (code: BusinessTypeCode) => {
+    if (!canManageExperience || isUpdating || currentBusinessType === code) return;
+    setErrorMsg(null);
+    try {
+      await updateBusinessType(code);
+      const label = BUSINESS_TYPE_FALLBACK.find((b) => b.code === code)?.name ?? code;
+      onSuccess?.(`Jenis usaha berhasil diubah ke ${label}.`);
+    } catch (err: any) {
+      setErrorMsg(
+        err?.response?.data?.detail ||
+          err?.response?.data?.message ||
+          'Gagal mengubah jenis usaha.'
+      );
+    }
+  };
 
   const [pendingMode, setPendingMode] = useState<ExperienceModeCode | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -154,6 +210,58 @@ export const ExperienceSettingsTab: React.FC<{
         </div>
       )}
 
+      {/* Jenis Usaha Selector */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-black text-slate-900">Jenis Usaha Toko</h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Menyesuaikan fitur operasional di kasir dan katalog (seperti Meja/Dine-In, Multi-Satuan, Varian, dan Jasa).
+            </p>
+          </div>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-teal-50 border border-teal-200 text-[#0F766E] text-xs font-extrabold self-start">
+            {BUSINESS_TYPE_FALLBACK.find((b) => b.code === currentBusinessType)?.name || currentBusinessType}
+          </span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {BUSINESS_TYPE_FALLBACK.map((item) => {
+            const fromApi = availableBusinessTypes.find((b) => b.code === item.code);
+            const Icon = item.Icon;
+            const isSelected = currentBusinessType === item.code;
+            return (
+              <button
+                key={item.code}
+                type="button"
+                disabled={!canManageExperience || isUpdating}
+                onClick={() => handleSelectBusinessType(item.code)}
+                className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer disabled:opacity-60 ${
+                  isSelected
+                    ? 'border-[#0D9488] bg-teal-50/70 ring-2 ring-[#CCFBF1]'
+                    : 'border-slate-200 bg-white hover:border-teal-300'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <div
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center ${
+                      isSelected ? 'bg-[#0D9488] text-white' : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" />
+                  </div>
+                  {isSelected && (
+                    <span className="px-2 py-0.5 rounded-full bg-white border border-teal-200 text-[#0F766E] text-[10px] font-extrabold">
+                      Aktif
+                    </span>
+                  )}
+                </div>
+                <div className="text-xs font-black text-slate-900">{fromApi?.name || item.name}</div>
+                <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">{fromApi?.tagline || item.tagline}</div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* 3 Mode Cards */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {modesList.map((code) => {
@@ -161,6 +269,8 @@ export const ExperienceSettingsTab: React.FC<{
           const fallback = MODE_META[code];
           const Icon = fallback.Icon;
           const isActive = currentMode === code;
+          const isUnlocked = fromApi?.is_unlocked !== false;
+          const requiredPlan = fromApi?.required_plan || (code === 'simple' ? 'FREE' : code === 'business' ? 'BUSINESS' : 'PRO');
           const highlights = fromApi?.highlights?.length ? fromApi.highlights : fallback.highlights;
 
           return (
@@ -181,9 +291,18 @@ export const ExperienceSettingsTab: React.FC<{
                   >
                     <Icon className="w-5 h-5" />
                   </div>
-                  {isActive && (
+                  {isActive ? (
                     <span className="px-2.5 py-1 rounded-full bg-teal-50 text-[#0F766E] border border-teal-200 text-[11px] font-extrabold">
                       Mode Aktif
+                    </span>
+                  ) : !isUnlocked ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-extrabold">
+                      <Lock className="w-3 h-3" />
+                      Paket {requiredPlan}
+                    </span>
+                  ) : (
+                    <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold">
+                      Tersedia
                     </span>
                   )}
                 </div>
@@ -211,17 +330,21 @@ export const ExperienceSettingsTab: React.FC<{
               <div className="mt-5 pt-3 border-t border-slate-100">
                 <button
                   type="button"
-                  disabled={isActive || !canManageExperience || isUpdating}
+                  disabled={isActive || !canManageExperience || isUpdating || !isUnlocked}
                   onClick={() => setPendingMode(code)}
                   className={`w-full py-2.5 px-4 rounded-xl text-xs font-extrabold transition-colors cursor-pointer ${
                     isActive
                       ? 'bg-teal-50 text-[#0F766E] cursor-default'
-                      : !canManageExperience
+                      : !isUnlocked || !canManageExperience
                       ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
                       : 'bg-[#0D9488] hover:bg-[#0F766E] text-white shadow-xs'
                   }`}
                 >
-                  {isActive ? 'Sedang Digunakan' : `Gunakan Mode ${fromApi?.name || fallback.name}`}
+                  {isActive
+                    ? 'Sedang Digunakan'
+                    : !isUnlocked
+                    ? `Perlu Upgrade ke Paket ${requiredPlan}`
+                    : `Gunakan Mode ${fromApi?.name || fallback.name}`}
                 </button>
               </div>
             </div>

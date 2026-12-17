@@ -26,7 +26,7 @@ export interface SelectedRecipient {
 interface CustomerModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSelect: (customer: SelectedCustomer) => void;
+  onSelect: (customer: SelectedCustomer, recipient?: SelectedRecipient | null) => void;
 }
 
 export const KtipenCustomerModal: React.FC<CustomerModalProps> = ({ isOpen, onClose, onSelect }) => {
@@ -140,25 +140,56 @@ export const KtipenCustomerModal: React.FC<CustomerModalProps> = ({ isOpen, onCl
                 ) : items.length === 0 ? (
                   <div className="p-4 text-center text-[12px] text-slate-400">Pelanggan tidak ditemukan.</div>
                 ) : (
-                  items.map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={() => {
-                        onSelect({ id: c.id, name: c.name, phone: c.phone });
-                        onClose();
-                      }}
-                      className="w-full p-3 text-left hover:bg-teal-50/50 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-semibold text-slate-900 truncate">{c.name}</div>
-                        <div className="text-[11px] text-slate-500 truncate">
-                          {c.customer_code} {c.phone ? `• ${c.phone}` : ''}
-                        </div>
+                  items.map((c) => {
+                    const custRecipients: any[] = Array.isArray(c.recipients) ? c.recipients : [];
+                    return (
+                      <div key={c.id} className="p-3 hover:bg-teal-50/30 space-y-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelect({ id: c.id, name: c.name, phone: c.phone }, null);
+                            onClose();
+                          }}
+                          className="w-full text-left flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[13px] font-semibold text-slate-900 truncate">{c.name}</div>
+                            <div className="text-[11px] text-slate-500 truncate">
+                              {c.customer_code} {c.phone ? `• ${c.phone}` : ''}
+                            </div>
+                          </div>
+                          <Check className="w-4 h-4 text-teal-600 shrink-0 opacity-60" />
+                        </button>
+                        {custRecipients.length > 0 && (
+                          <div className="pl-2 border-l-2 border-teal-200 space-y-1">
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                              Penerima Barang ({custRecipients.length})
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {custRecipients.map((r) => (
+                                <button
+                                  key={r.id}
+                                  type="button"
+                                  onClick={() => {
+                                    onSelect(
+                                      { id: c.id, name: c.name, phone: c.phone },
+                                      { id: r.id, name: r.name, phone: r.phone, notes: r.notes }
+                                    );
+                                    onClose();
+                                  }}
+                                  className="px-2 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 text-[11px] font-semibold inline-flex items-center gap-1"
+                                >
+                                  <UserCheck className="w-3 h-3 shrink-0" />
+                                  <span>{r.name}</span>
+                                  {r.phone && <span className="text-teal-600 font-normal">({r.phone})</span>}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
-                      <Check className="w-4 h-4 text-teal-600 shrink-0 opacity-60" />
-                    </button>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </>

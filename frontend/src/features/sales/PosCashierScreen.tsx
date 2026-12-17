@@ -2,13 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Banknote,
   Barcode,
-  Clock,
+  Camera,
   CreditCard,
-  Image as ImageIcon,
   LayoutGrid,
   List,
   MessageSquare,
   Minus,
+  Package,
   PauseCircle,
   Percent,
   Plus,
@@ -28,8 +28,11 @@ import {
   type PosTable,
   type ReceiptData,
 } from '../../services/api/ktipenPosService';
+import { usePosStore } from '../../stores/usePosStore';
+import { useExperience } from '../../hooks/useExperience';
 import { KtipenReceiptModal } from './components/KtipenReceiptModal';
 import { KtipenShiftModal } from './components/KtipenShiftModal';
+import { KtipenCameraScannerModal } from './components/KtipenCameraScannerModal';
 import {
   KtipenCustomerModal,
   KtipenRecipientModal,
@@ -37,6 +40,10 @@ import {
   type SelectedCustomer,
   type SelectedRecipient,
 } from './components/KtipenCustomerRecipientModals';
+
+interface PosCashierScreenProps {
+  headerSlot?: React.ReactNode;
+}
 
 interface CartLine {
   key: string;
@@ -47,6 +54,7 @@ interface CartLine {
   sku: string;
   unit_id: number | null;
   unit_symbol: string;
+  conversion_factor: number;
   unit_price: number;
   quantity: number;
   discount_amount: number;
@@ -55,6 +63,7 @@ interface CartLine {
   available_units: Array<{
     unit_id: number | null;
     unit_symbol: string;
+    conversion_factor: number;
     selling_price: number;
   }>;
 }
@@ -85,9 +94,13 @@ const extractErr = (err: any, fallback: string): string => {
   return data?.detail || data?.message || err?.message || fallback;
 };
 
-export const PosCashierScreen: React.FC = () => {
+export const PosCashierScreen: React.FC<PosCashierScreenProps> = ({ headerSlot }) => {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const storeActiveBranchId = usePosStore((s) => s.activeBranchId);
+  const storeShiftModalOpen = usePosStore((s) => s.isShiftModalOpen);
+  const setStoreShiftModalOpen = usePosStore((s) => s.setIsShiftModalOpen);
+  const setStoreActiveShift = usePosStore((s) => s.setActiveShift);
 
   // Context
   const [ctx, setCtx] = useState<PosContextResponse | null>(null);
@@ -103,7 +116,7 @@ export const PosCashierScreen: React.FC = () => {
   const [selectedCategory, setSelectedCategory] = useState<string>('');
   const [loadingProducts, setLoadingProducts] = useState(false);
   const [catalogViewMode, setCatalogViewMode] = useState<'card' | 'list'>('card');
-  const [showProductPhotos, setShowProductPhotos] = useState<boolean>(true);
+  const [cameraScannerOpen, setCameraScannerOpen] = useState(false);
 
   // Cart & Order Metadata
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -161,20 +174,35 @@ export const PosCashierScreen: React.FC = () => {
     window.setTimeout(() => setToast((p) => (p?.text === text ? null : p)), 4000);
   }, []);
 
+  const resolveCorrelatedWarehouse = useCallback(
+    (targetBranchId: number, warehouses: PosContextResponse['warehouses']): number => {
+      if (!warehouses || warehouses.length === 0) return 0;
+      const byDefaultLink = warehouses.find((w) => w.default_branch_ids?.includes(targetBranchId));
+      if (byDefaultLink) return byDefaultLink.id;
+      const byLink = warehouses.find((w) => w.branch_ids?.includes(targetBranchId));
+      if (byLink) return byLink.id;
+      const globalDef = warehouses.find((w) => w.is_default);
+      return globalDef ? globalDef.id : warehouses[0].id;
+    },
+    []
+  );
+
   const loadContext = useCallback(async () => {
     try {
       const data = await ktipenPosService.getContext();
       setCtx(data);
-      const bId = data.branches?.[0]?.id || 0;
-      const wId = data.warehouses?.[0]?.id || 0;
-      setBranchId((prev) => prev || bId);
-      setWarehouseId((prev) => prev || wId);
+      const preferredBranch =
+        data.branches?.find((b) => b.id === storeActiveBranchId)?.id || data.branches?.[0]?.id || 0;
+      const correlatedWh = resolveCorrelatedWarehouse(preferredBranch, data.warehouses || []);
+      setBranchId(preferredBranch);
+      setWarehouseId(correlatedWh);
       const methods = data.payment_methods || [];
       setPaymentMethodId((prev) => prev || (methods[0]?.id || 0));
       setSplitMethod1Id((prev) => prev || (methods[0]?.id || 0));
       setSplitMethod2Id((prev) => prev || (methods[1]?.id || methods[0]?.id || 0));
       setTables(Array.isArray(data.tables) ? data.tables : []);
       setActiveShift(data.active_shift || null);
+      setStoreActiveShift((data.active_shift as any) || null);
       if (data.active_shift?.id) {
         const sum = await ktipenPosService.getShiftSummary(data.active_shift.id).catch(() => null);
         setShiftSummary(sum);
@@ -184,7 +212,26 @@ export const PosCashierScreen: React.FC = () => {
     } catch (err) {
       notify('error', extractErr(err, 'Gagal memuat konteks kasir POS.'));
     }
-  }, [notify]);
+  }, [notify, storeActiveBranchId, resolveCorrelatedWarehouse, setStoreActiveShift]);
+
+  // Sync branch & correlated warehouse when user switches branch in BusinessHeader
+  useEffect(() => {
+    if (!ctx || !storeActiveBranchId) return;
+    const validBranch = ctx.branches?.find((b) => b.id === storeActiveBranchId);
+    if (validBranch) {
+      setBranchId(validBranch.id);
+      setWarehouseId(resolveCorrelatedWarehouse(validBranch.id, ctx.warehouses || []));
+      setSelectedTable(null);
+    }
+  }, [storeActiveBranchId, ctx, resolveCorrelatedWarehouse]);
+
+  // Open Shift modal when triggered from BusinessHeader
+  useEffect(() => {
+    if (storeShiftModalOpen) {
+      setShiftModalOpen(true);
+      setStoreShiftModalOpen(false);
+    }
+  }, [storeShiftModalOpen, setStoreShiftModalOpen]);
 
   const loadProducts = useCallback(async () => {
     if (!warehouseId) return;
@@ -210,8 +257,11 @@ export const PosCashierScreen: React.FC = () => {
     loadProducts();
   }, [loadProducts]);
 
+  const { businessProfile } = useExperience();
   const posSettings = ctx?.pos_settings;
-  const fnbEnabled = Boolean(posSettings?.enable_fnb_mode);
+  const fnbEnabled = businessProfile
+    ? Boolean(businessProfile.features.show_tables || businessProfile.features.show_dine_in)
+    : Boolean(posSettings?.enable_fnb_mode);
   const recipientMode = posSettings?.recipient_mode || 'optional';
   const allowNegativeStock = Boolean(posSettings?.allow_negative_stock);
 
@@ -239,6 +289,7 @@ export const PosCashierScreen: React.FC = () => {
 
       const resolvedUnitId = chosenUnit ? chosenUnit.unit_id : prod.base_unit_id;
       const resolvedSymbol = chosenUnit ? chosenUnit.unit_symbol : prod.base_unit_symbol || 'PCS';
+      const resolvedFactor = chosenUnit ? Number(chosenUnit.conversion_factor || 1) : 1;
       const resolvedPrice = Number(chosenUnit ? chosenUnit.selling_price : prod.selling_price);
       const stockNum = prod.stock_available === null ? null : Number(prod.stock_available);
       const key = `${prod.product_variant_id}:${resolvedUnitId ?? 0}`;
@@ -247,11 +298,13 @@ export const PosCashierScreen: React.FC = () => {
         {
           unit_id: prod.base_unit_id,
           unit_symbol: prod.base_unit_symbol || 'PCS',
+          conversion_factor: 1,
           selling_price: Number(prod.selling_price),
         },
         ...(prod.unit_conversions || []).map((u) => ({
           unit_id: u.unit_id,
           unit_symbol: u.unit_symbol,
+          conversion_factor: Number(u.conversion_factor || 1),
           selling_price: Number(u.selling_price),
         })),
       ];
@@ -259,7 +312,10 @@ export const PosCashierScreen: React.FC = () => {
       setCart((prev) => {
         const existing = prev.find((c) => c.key === key);
         const nextQty = (existing?.quantity || 0) + 1;
-        if (stockNum !== null && !allowNegativeStock && nextQty > stockNum) {
+        const usedBaseOther = prev
+          .filter((c) => c.product_variant_id === prod.product_variant_id && c.key !== key)
+          .reduce((sum, c) => sum + c.quantity * c.conversion_factor, 0);
+        if (stockNum !== null && !allowNegativeStock && usedBaseOther + nextQty * resolvedFactor > stockNum) {
           notify('error', `Stok ${prod.product_name} tersisa ${stockNum} ${prod.base_unit_symbol}.`);
           return prev;
         }
@@ -277,6 +333,7 @@ export const PosCashierScreen: React.FC = () => {
             sku: prod.sku,
             unit_id: resolvedUnitId,
             unit_symbol: resolvedSymbol,
+            conversion_factor: resolvedFactor,
             unit_price: resolvedPrice,
             quantity: 1,
             discount_amount: 0,
@@ -290,39 +347,51 @@ export const PosCashierScreen: React.FC = () => {
     [allowNegativeStock, notify]
   );
 
+  const handleBarcodeCode = useCallback(
+    async (code: string) => {
+      if (!code.trim() || !warehouseId) return false;
+      try {
+        const found = await ktipenPosService.lookupBarcode(code.trim(), warehouseId);
+        if (found) {
+          addToCart(
+            {
+              product_id: found.product_id,
+              product_code: found.product_code || '',
+              product_name: found.product_name,
+              product_type: found.product_type || 'goods',
+              track_inventory: Boolean(found.track_inventory),
+              category_id: null,
+              category_name: null,
+              product_variant_id: found.product_variant_id,
+              sku: found.sku,
+              variant_name: found.variant_name,
+              barcode: found.barcode,
+              selling_price: found.selling_price,
+              base_unit_id: found.base_unit_id,
+              base_unit_symbol: found.base_unit_symbol || 'PCS',
+              base_unit_name: found.base_unit_name || 'Pieces',
+              stock_available: found.stock_available,
+              unit_conversions: found.unit_conversions || [],
+            },
+            found.unit_id
+          );
+          notify('success', `${found.product_name} ditambahkan ke keranjang.`);
+          return true;
+        }
+      } catch {
+        // keep search filter active if not an exact barcode
+      }
+      return false;
+    },
+    [warehouseId, addToCart, notify]
+  );
+
   const handleBarcodeEnter = async (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key !== 'Enter' || !search.trim() || !warehouseId) return;
     e.preventDefault();
-    try {
-      const found = await ktipenPosService.lookupBarcode(search.trim(), warehouseId);
-      if (found) {
-        addToCart(
-          {
-            product_id: found.product_id,
-            product_code: found.product_code || '',
-            product_name: found.product_name,
-            product_type: found.product_type || 'goods',
-            track_inventory: Boolean(found.track_inventory),
-            category_id: null,
-            category_name: null,
-            product_variant_id: found.product_variant_id,
-            sku: found.sku,
-            variant_name: found.variant_name,
-            barcode: found.barcode,
-            selling_price: found.selling_price,
-            base_unit_id: found.base_unit_id,
-            base_unit_symbol: found.base_unit_symbol || 'PCS',
-            base_unit_name: found.base_unit_name || 'Pieces',
-            stock_available: found.stock_available,
-            unit_conversions: found.unit_conversions || [],
-          },
-          found.unit_id
-        );
-      }
+    const ok = await handleBarcodeCode(search.trim());
+    if (ok) {
       setSearch('');
-      notify('success', `${found.product_name} ditambahkan ke keranjang.`);
-    } catch {
-      // keep search filter active if not an exact barcode
     }
   };
 
@@ -527,15 +596,16 @@ export const PosCashierScreen: React.FC = () => {
     }
   };
 
-  const handleSelectCustomer = async (selected: SelectedCustomer) => {
+  const handleSelectCustomer = async (selected: SelectedCustomer, preselectedRecipient?: SelectedRecipient | null) => {
     setCustomer(selected);
-    setRecipient(null);
+    setRecipient(preselectedRecipient ?? null);
     setCustomerRecipients([]);
 
     if (!selected.id || recipientMode === 'off') return;
     try {
       const list = await ktipenPosService.listRecipients(selected.id);
       setCustomerRecipients(list);
+      if (preselectedRecipient) return;
       if (list.length === 1) {
         setRecipient({
           id: list[0].id,
@@ -600,56 +670,41 @@ export const PosCashierScreen: React.FC = () => {
   const commitQtyEdit = (key: string) => {
     const parsed = parseInt(qtyDraft, 10);
     if (!Number.isNaN(parsed) && parsed >= 1) {
-      setCart((prev) =>
-        prev.map((c) => {
-          if (c.key !== key) return c;
-          if (c.stock_available !== null && !allowNegativeStock && parsed > c.stock_available) {
-            notify('error', `Stok ${c.product_name} tersisa ${c.stock_available}.`);
-            return c;
-          }
-          return { ...c, quantity: parsed };
-        })
-      );
+      setCart((prev) => {
+        const target = prev.find((c) => c.key === key);
+        if (!target) return prev;
+        const usedBaseOther = prev
+          .filter((c) => c.product_variant_id === target.product_variant_id && c.key !== key)
+          .reduce((sum, c) => sum + c.quantity * c.conversion_factor, 0);
+        if (
+          target.stock_available !== null &&
+          !allowNegativeStock &&
+          usedBaseOther + parsed * target.conversion_factor > target.stock_available
+        ) {
+          notify('error', `Stok ${target.product_name} tersisa ${target.stock_available} satuan dasar.`);
+          return prev;
+        }
+        return prev.map((c) => (c.key === key ? { ...c, quantity: parsed } : c));
+      });
     }
     setEditingQtyKey(null);
   };
 
   const renderCartPanel = () => (
     <div className="flex flex-col h-full bg-white">
-      {/* Cart Header */}
-      <div className="px-3.5 py-2.5 border-b border-slate-200 flex items-center justify-between">
+      {/* Cart Header: Judul kiri, jumlah isi keranjang kanan */}
+      <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2">
           <ShoppingCart className="w-4 h-4 text-teal-700" />
-          <span className="text-[15px] font-bold text-slate-900">Keranjang</span>
-          <span className="px-1.5 py-0.5 rounded-full bg-teal-50 text-teal-800 text-[12px] font-semibold tabular-nums">
-            {totalQty}
-          </span>
+          <span className="text-[15px] font-bold text-slate-900">Keranjang Belanja</span>
         </div>
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={openHeldModal}
-            title="Tahan / Panggil Nota (F9)"
-            className="h-9 px-2.5 rounded-lg border border-slate-200 text-[12px] font-medium text-slate-700 inline-flex items-center gap-1 hover:bg-slate-50"
-          >
-            <PauseCircle className="w-3.5 h-3.5" />
-            <span>Tahan</span>
-          </button>
-          {cart.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setClearConfirmOpen(true)}
-              className="h-9 w-9 rounded-lg text-rose-600 hover:bg-rose-50 inline-flex items-center justify-center"
-              title="Kosongkan Keranjang"
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
-          )}
-        </div>
+        <span className="px-2.5 py-0.5 rounded-full bg-teal-50 text-teal-800 text-[12px] font-bold tabular-nums">
+          {totalQty} item
+        </span>
       </div>
 
-      {/* Customer, Recipient & F&B Table Strip */}
-      <div className="px-3 py-2 border-b border-slate-100 bg-slate-50/70 space-y-1.5">
+      {/* Sub-bar di bawah Header Keranjang: Pelanggan, Penerima, Tahan */}
+      <div className="px-3 py-2 border-b border-slate-100 bg-slate-50/70 space-y-1.5 shrink-0">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -668,7 +723,7 @@ export const PosCashierScreen: React.FC = () => {
                 setRecipient(null);
                 setCustomerRecipients([]);
               }}
-              className="h-9 w-8 rounded-lg border border-slate-200 bg-white text-slate-400 hover:text-rose-600 inline-flex items-center justify-center"
+              className="h-9 w-8 rounded-lg border border-slate-200 bg-white text-slate-400 hover:text-rose-600 inline-flex items-center justify-center shrink-0"
               title="Reset Pelanggan"
             >
               <X className="w-3.5 h-3.5" />
@@ -688,7 +743,26 @@ export const PosCashierScreen: React.FC = () => {
               title="Penerima Barang"
             >
               <UserCheck className="w-3.5 h-3.5 shrink-0" />
-              <span className="max-w-[90px] truncate">{recipient?.name || 'Penerima'}</span>
+              <span className="max-w-[85px] truncate">{recipient?.name || 'Penerima'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={openHeldModal}
+            title="Tahan / Panggil Nota (F9)"
+            className="h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-[12px] font-semibold text-slate-700 inline-flex items-center gap-1 hover:bg-slate-50 shrink-0"
+          >
+            <PauseCircle className="w-3.5 h-3.5 text-teal-700" />
+            <span>Tahan</span>
+          </button>
+          {cart.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setClearConfirmOpen(true)}
+              className="h-9 w-8 rounded-lg border border-slate-200 bg-white text-rose-600 hover:bg-rose-50 inline-flex items-center justify-center shrink-0"
+              title="Kosongkan Keranjang"
+            >
+              <Trash2 className="w-4 h-4" />
             </button>
           )}
         </div>
@@ -760,19 +834,43 @@ export const PosCashierScreen: React.FC = () => {
                           const newUnitId = Number(e.target.value);
                           const chosen = item.available_units.find((u) => u.unit_id === newUnitId);
                           if (!chosen) return;
-                          setCart((prev) =>
-                            prev.map((c) =>
+                          const newKey = `${item.product_variant_id}:${chosen.unit_id ?? 0}`;
+                          setCart((prev) => {
+                            const usedBaseOther = prev
+                              .filter((c) => c.product_variant_id === item.product_variant_id && c.key !== item.key)
+                              .reduce((sum, c) => sum + c.quantity * c.conversion_factor, 0);
+                            if (
+                              item.stock_available !== null &&
+                              !allowNegativeStock &&
+                              usedBaseOther + item.quantity * chosen.conversion_factor > item.stock_available
+                            ) {
+                              notify(
+                                'error',
+                                `Stok ${item.product_name} tidak cukup untuk ${item.quantity} ${chosen.unit_symbol}.`
+                              );
+                              return prev;
+                            }
+                            const duplicate = prev.find((c) => c.key === newKey && c.key !== item.key);
+                            if (duplicate) {
+                              return prev
+                                .filter((c) => c.key !== item.key)
+                                .map((c) =>
+                                  c.key === newKey ? { ...c, quantity: c.quantity + item.quantity } : c
+                                );
+                            }
+                            return prev.map((c) =>
                               c.key === item.key
                                 ? {
                                     ...c,
-                                    key: `${c.product_variant_id}:${chosen.unit_id ?? 0}`,
+                                    key: newKey,
                                     unit_id: chosen.unit_id,
                                     unit_symbol: chosen.unit_symbol,
+                                    conversion_factor: chosen.conversion_factor,
                                     unit_price: chosen.selling_price,
                                   }
                                 : c
-                            )
-                          );
+                            );
+                          });
                         }}
                         className="text-[11px] border border-slate-200 rounded px-1 py-0.5 bg-slate-50"
                       >
@@ -842,16 +940,20 @@ export const PosCashierScreen: React.FC = () => {
                   <button
                     type="button"
                     onClick={() =>
-                      setCart((prev) =>
-                        prev.map((c) => {
-                          if (c.key !== item.key) return c;
-                          if (c.stock_available !== null && !allowNegativeStock && c.quantity + 1 > c.stock_available) {
-                            notify('error', `Stok ${c.product_name} tersisa ${c.stock_available}.`);
-                            return c;
-                          }
-                          return { ...c, quantity: c.quantity + 1 };
-                        })
-                      )
+                      setCart((prev) => {
+                        const usedBaseTotal = prev
+                          .filter((c) => c.product_variant_id === item.product_variant_id)
+                          .reduce((sum, c) => sum + c.quantity * c.conversion_factor, 0);
+                        if (
+                          item.stock_available !== null &&
+                          !allowNegativeStock &&
+                          usedBaseTotal + item.conversion_factor > item.stock_available
+                        ) {
+                          notify('error', `Stok ${item.product_name} tersisa ${item.stock_available} satuan dasar.`);
+                          return prev;
+                        }
+                        return prev.map((c) => (c.key === item.key ? { ...c, quantity: c.quantity + 1 } : c));
+                      })
                     }
                     className="h-8 w-8 rounded-lg border border-slate-200 inline-flex items-center justify-center hover:bg-slate-100"
                   >
@@ -993,56 +1095,7 @@ export const PosCashierScreen: React.FC = () => {
   );
 
   return (
-    <div className="min-h-full bg-slate-50 max-w-full overflow-x-hidden pb-20 lg:pb-0 relative">
-      {/* Top POS Bar */}
-      <div className="bg-white border-b border-slate-200 px-3 py-2 sm:px-4 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-[16px] font-bold text-slate-900">Kasir POS</span>
-          {ctx && ctx.branches.length > 0 && (
-            <select
-              value={branchId}
-              onChange={(e) => {
-                setBranchId(Number(e.target.value));
-                setSelectedTable(null);
-              }}
-              className="h-9 px-2.5 py-0 leading-normal rounded-lg border border-slate-300 bg-white text-[13px]"
-            >
-              {ctx.branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
-          )}
-          {ctx && ctx.warehouses.length > 0 && (
-            <select
-              value={warehouseId}
-              onChange={(e) => setWarehouseId(Number(e.target.value))}
-              className="h-9 px-2.5 py-0 leading-normal rounded-lg border border-slate-300 bg-white text-[13px]"
-            >
-              {ctx.warehouses.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setShiftModalOpen(true)}
-          className={`h-9 px-3 rounded-lg text-[13px] font-semibold inline-flex items-center gap-1.5 border ${
-            activeShift
-              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-              : 'bg-amber-50 text-amber-800 border-amber-200'
-          }`}
-        >
-          <Clock className="w-4 h-4" />
-          <span>{activeShift ? `Shift Aktif (${activeShift.shift_number})` : 'Buka Shift'}</span>
-        </button>
-      </div>
-
+    <div className="h-full bg-slate-50 max-w-full overflow-hidden relative">
       {toast && (
         <div
           className={`fixed top-16 right-4 z-40 max-w-sm px-3.5 py-2.5 rounded-lg text-[13px] font-medium flex items-center justify-between gap-2 border shadow-md ${
@@ -1058,84 +1111,81 @@ export const PosCashierScreen: React.FC = () => {
         </div>
       )}
 
-      {/* Main Responsive Split */}
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_400px] lg:h-[calc(100vh-132px)]">
-        {/* Left: Product Search & Catalog (Card / List Toggle) */}
-        <div className="p-3 sm:p-4 flex flex-col min-w-0 lg:overflow-y-auto">
-          <div className="flex items-center gap-2 mb-2.5">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                onKeyDown={handleBarcodeEnter}
-                placeholder="Cari nama produk, SKU, atau scan barcode (F2)..."
-                className="w-full h-11 pl-9 pr-24 rounded-xl border border-slate-300 bg-white text-[14px] focus:outline-none focus:border-teal-600"
-              />
-              <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
-                {search && (
+      {/* Main Responsive Split: Header hanya sampai Keranjang Belanja; Keranjang Belanja full vertical */}
+      <div className="grid grid-cols-1 lg:grid-cols-[1fr_400px] h-full overflow-hidden">
+        {/* Left Column: Header + Product Search & Catalog */}
+        <div className="flex flex-col min-w-0 h-full overflow-hidden">
+          {headerSlot}
+          <div className="flex-1 p-3 sm:p-4 pb-20 lg:pb-4 flex flex-col min-w-0 overflow-y-auto">
+            <div className="flex items-center gap-2 mb-2.5">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  onKeyDown={handleBarcodeEnter}
+                  placeholder="Cari nama produk, SKU, atau scan barcode (F2)..."
+                  className="w-full h-11 pl-9 pr-28 rounded-xl border border-slate-300 bg-white text-[14px] focus:outline-none focus:border-teal-600"
+                />
+                <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                  {search && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearch('');
+                        searchInputRef.current?.focus();
+                      }}
+                      title="Hapus pencarian"
+                      className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => {
-                      setSearch('');
-                      searchInputRef.current?.focus();
-                    }}
-                    title="Hapus pencarian"
-                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg"
+                    onClick={() => setCameraScannerOpen(true)}
+                    title="Scan Barcode via Kamera"
+                    className="p-1.5 text-teal-700 hover:bg-teal-50 rounded-lg"
                   >
-                    <X className="w-4 h-4" />
+                    <Camera className="w-4 h-4" />
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={loadProducts}
-                  title="Segarkan katalog produk"
-                  className="p-1.5 text-slate-400 hover:text-teal-700 rounded-lg"
-                >
-                  <RefreshCw className={`w-4 h-4 ${loadingProducts ? 'animate-spin text-teal-600' : ''}`} />
-                </button>
-                <Barcode className="w-4 h-4 text-slate-400 mx-1" />
+                  <button
+                    type="button"
+                    onClick={loadProducts}
+                    title="Segarkan katalog produk"
+                    className="p-1.5 text-slate-400 hover:text-teal-700 rounded-lg"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${loadingProducts ? 'animate-spin text-teal-600' : ''}`} />
+                  </button>
+                  <Barcode className="w-4 h-4 text-slate-400 mx-1 hidden sm:block" />
+                </div>
               </div>
-            </div>
 
-            <div className="h-11 inline-flex items-center bg-white border border-slate-300 rounded-xl p-1 gap-1 shrink-0">
+              {/* 1 Tombol Toggle Tampilan Gambar (Kartu) / Daftar */}
               <button
                 type="button"
-                onClick={() => setShowProductPhotos((v) => !v)}
-                title={showProductPhotos ? 'Sembunyikan Foto Produk' : 'Tampilkan Foto Produk'}
-                className={`h-8 w-8 rounded-lg inline-flex items-center justify-center ${
-                  showProductPhotos ? 'bg-teal-50 text-teal-700' : 'text-slate-400 hover:text-slate-700'
-                }`}
+                onClick={() => setCatalogViewMode((v) => (v === 'card' ? 'list' : 'card'))}
+                title={catalogViewMode === 'card' ? 'Ubah ke Tampilan Daftar' : 'Ubah ke Tampilan Gambar'}
+                className="h-11 px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-[13px] font-semibold text-slate-700 inline-flex items-center gap-1.5 shrink-0"
               >
-                <ImageIcon className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setCatalogViewMode('card')}
-                title="Mode Kartu"
-                className={`h-8 w-8 rounded-lg inline-flex items-center justify-center ${
-                  catalogViewMode === 'card' ? 'bg-teal-600 text-white' : 'text-slate-500 hover:bg-slate-100'
-                }`}
-              >
-                <LayoutGrid className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setCatalogViewMode('list')}
-                title="Mode Daftar Cepat"
-                className={`h-8 w-8 rounded-lg inline-flex items-center justify-center ${
-                  catalogViewMode === 'list' ? 'bg-teal-600 text-white' : 'text-slate-500 hover:bg-slate-100'
-                }`}
-              >
-                <List className="w-4 h-4" />
+                {catalogViewMode === 'card' ? (
+                  <>
+                    <List className="w-4 h-4 text-teal-600" />
+                    <span className="hidden sm:inline">Daftar</span>
+                  </>
+                ) : (
+                  <>
+                    <LayoutGrid className="w-4 h-4 text-teal-600" />
+                    <span className="hidden sm:inline">Gambar</span>
+                  </>
+                )}
               </button>
             </div>
-          </div>
 
           {categories.length > 0 && (
-            <div className="flex gap-1.5 overflow-x-auto pb-2 mb-2">
+            <div className="flex gap-1.5 overflow-x-auto pb-2 mb-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setSelectedCategory('')}
@@ -1181,25 +1231,13 @@ export const PosCashierScreen: React.FC = () => {
                       blocked ? 'opacity-50 cursor-not-allowed bg-slate-50' : 'hover:bg-teal-50/40'
                     }`}
                   >
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                      {showProductPhotos && prod.image_url && (
-                        <img
-                          src={prod.image_url}
-                          alt={prod.product_name}
-                          onError={(e) => {
-                            e.currentTarget.style.display = 'none';
-                          }}
-                          className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0"
-                        />
-                      )}
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-semibold text-slate-900 truncate">
-                          {prod.product_name}
-                          {prod.variant_name && prod.variant_name !== 'Default' ? ` • ${prod.variant_name}` : ''}
-                        </div>
-                        <div className="text-[11px] text-slate-500 truncate">
-                          {prod.sku} {prod.category_name ? `• ${prod.category_name}` : ''}
-                        </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13px] font-semibold text-slate-900 truncate">
+                        {prod.product_name}
+                        {prod.variant_name && prod.variant_name !== 'Default' ? ` • ${prod.variant_name}` : ''}
+                      </div>
+                      <div className="text-[11px] text-slate-500 truncate">
+                        {prod.sku} {prod.category_name ? `• ${prod.category_name}` : ''}
                       </div>
                     </div>
                     <div className="flex items-center gap-3 shrink-0">
@@ -1233,55 +1271,64 @@ export const PosCashierScreen: React.FC = () => {
                     type="button"
                     disabled={blocked}
                     onClick={() => addToCart(prod)}
-                    className={`text-left p-2.5 rounded-xl border bg-white transition flex flex-col justify-between min-h-[100px] ${
+                    className={`text-left rounded-xl border bg-white overflow-hidden transition flex flex-col justify-between ${
                       blocked
                         ? 'opacity-50 border-slate-200 cursor-not-allowed'
                         : 'border-slate-200 hover:border-teal-500 active:scale-[0.99]'
                     }`}
                   >
-                    <div>
-                      {showProductPhotos && prod.image_url && (
+                    <div className="w-full h-28 bg-slate-100 overflow-hidden">
+                      {prod.image_url ? (
                         <img
                           src={prod.image_url}
                           alt={prod.product_name}
                           onError={(e) => {
                             e.currentTarget.style.display = 'none';
                           }}
-                          className="w-full h-24 object-cover rounded-lg mb-2 border border-slate-100"
+                          className="w-full h-full object-cover"
                         />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-slate-300">
+                          <Package className="w-7 h-7" />
+                        </div>
                       )}
-                      <div className="text-[13px] font-semibold text-slate-900 line-clamp-2 leading-snug">
-                        {prod.product_name}
-                      </div>
-                      <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                        {prod.sku}
-                        {prod.variant_name && prod.variant_name !== 'Default' ? ` • ${prod.variant_name}` : ''}
-                      </div>
                     </div>
-                    <div className="mt-2 flex items-end justify-between gap-1">
-                      <span className="text-[14px] font-bold text-teal-700 tabular-nums">
-                        Rp {fmtIdr(prod.selling_price)}
-                      </span>
-                      <span
-                        className={`text-[11px] px-1.5 py-0.5 rounded font-medium tabular-nums ${
-                          prod.stock_available === null
-                            ? 'bg-sky-50 text-sky-700'
-                            : outOfStock
-                            ? 'bg-rose-50 text-rose-700'
-                            : 'bg-slate-100 text-slate-600'
-                        }`}
-                      >
-                        {prod.stock_available === null ? 'Jasa' : `${Number(prod.stock_available)} ${prod.base_unit_symbol}`}
-                      </span>
+                    <div className="p-2.5 flex-1 flex flex-col justify-between w-full">
+                      <div>
+                        <div className="text-[13px] font-semibold text-slate-900 line-clamp-2 leading-snug">
+                          {prod.product_name}
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                          {prod.sku}
+                          {prod.variant_name && prod.variant_name !== 'Default' ? ` • ${prod.variant_name}` : ''}
+                        </div>
+                      </div>
+                      <div className="mt-2 flex items-end justify-between gap-1">
+                        <span className="text-[14px] font-bold text-teal-700 tabular-nums">
+                          Rp {fmtIdr(prod.selling_price)}
+                        </span>
+                        <span
+                          className={`text-[11px] px-1.5 py-0.5 rounded font-medium tabular-nums ${
+                            prod.stock_available === null
+                              ? 'bg-sky-50 text-sky-700'
+                              : outOfStock
+                              ? 'bg-rose-50 text-rose-700'
+                              : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {prod.stock_available === null ? 'Jasa' : `${Number(prod.stock_available)} ${prod.base_unit_symbol}`}
+                        </span>
+                      </div>
                     </div>
                   </button>
                 );
               })}
             </div>
           )}
+          </div>
         </div>
 
-        {/* Right: Desktop Cart Sidebar */}
+        {/* Right: Full-Vertical Desktop Cart Sidebar */}
         <div className="hidden lg:block border-l border-slate-200 h-full overflow-hidden">
           {renderCartPanel()}
         </div>
@@ -1733,6 +1780,17 @@ export const PosCashierScreen: React.FC = () => {
       <KtipenReceiptModal
         receipt={receiptModalData}
         onClose={() => setReceiptModalData(null)}
+      />
+
+      <KtipenCameraScannerModal
+        isOpen={cameraScannerOpen}
+        onClose={() => setCameraScannerOpen(false)}
+        onBarcodeDetected={async (code) => {
+          const ok = await handleBarcodeCode(code);
+          if (!ok) {
+            notify('error', `Barcode "${code}" tidak ditemukan.`);
+          }
+        }}
       />
     </div>
   );

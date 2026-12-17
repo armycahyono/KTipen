@@ -203,6 +203,7 @@ class KtipenProcurementController extends Controller
             'expected_date' => ['nullable', 'date'],
             'discount_amount' => ['nullable', 'numeric', 'min:0'],
             'notes' => ['nullable', 'string', 'max:500'],
+            'auto_receive' => ['sometimes', 'boolean'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.product_id' => ['nullable', 'integer', 'min:1'],
             'items.*.product_variant_id' => ['nullable', 'integer', 'min:1'],
@@ -213,6 +214,17 @@ class KtipenProcurementController extends Controller
         ]);
 
         $po = $this->purchaseService->createDraft($tenantId, (int) $auth['user']->id, $validated, $auth['allowedBranchIds'], $auth['allowedWarehouseIds']);
+
+        if (!empty($validated['auto_receive'])) {
+            $po = $this->purchaseService->receive(
+                $tenantId,
+                (int) $po->id,
+                (int) $auth['user']->id,
+                $auth['allowedBranchIds'],
+                $auth['allowedWarehouseIds']
+            );
+            return ApiResponse::success($po, 'Pembelian berhasil disimpan dan stok gudang otomatis bertambah.', 201);
+        }
 
         return ApiResponse::success($po, 'Draft pembelian berhasil dibuat.', 201);
     }

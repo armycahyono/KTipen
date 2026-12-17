@@ -271,6 +271,7 @@ export const ExpenseScreen: React.FC = () => {
                       <th className="py-2.5 px-3">No. / Tanggal</th>
                       <th className="py-2.5 px-3">Kategori</th>
                       <th className="py-2.5 px-3">Deskripsi</th>
+                      <th className="py-2.5 px-3">User</th>
                       <th className="py-2.5 px-3 text-right">Nominal</th>
                       <th className="py-2.5 px-3">Status</th>
                       <th className="py-2.5 px-3 text-right">Aksi</th>
@@ -287,6 +288,9 @@ export const ExpenseScreen: React.FC = () => {
                         <td className="py-2.5 px-3 text-[13px]">
                           <div className="font-medium text-slate-900">{ex.description}</div>
                           {ex.recipient && <div className="text-[12px] text-slate-500">Penerima: {ex.recipient}</div>}
+                        </td>
+                        <td className="py-2.5 px-3 text-[13px] text-slate-700 font-medium">
+                          {ex.creator?.name || '-'}
                         </td>
                         <td className="py-2.5 px-3 text-right font-bold tabular-nums">{fmtIdr(ex.amount)}</td>
                         <td className="py-2.5 px-3">
@@ -316,7 +320,10 @@ export const ExpenseScreen: React.FC = () => {
                   <div key={ex.id} className="p-3 flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <div className="font-semibold text-[14px] text-slate-900 truncate">{ex.description}</div>
-                      <div className="text-[12px] text-slate-500">{ex.category?.name} • {fmtDate(ex.expense_date)}</div>
+                      <div className="text-[12px] text-slate-500">
+                        {ex.category?.name} • {fmtDate(ex.expense_date)}
+                        {ex.creator?.name ? ` • Oleh: ${ex.creator.name}` : ''}
+                      </div>
                       <div className="text-[14px] font-bold text-teal-700 tabular-nums mt-0.5">{fmtIdr(ex.amount)}</div>
                     </div>
                     {ex.status === 'recorded' && (

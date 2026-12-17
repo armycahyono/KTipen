@@ -106,7 +106,15 @@ export const CustomerCrmScreen: React.FC = () => {
     setIsLoadingRecipients(true);
     try {
       const list = await crmService.getRecipients(customer.id);
-      setRecipientsList(Array.isArray(list) ? list : []);
+      const normalizedList = Array.isArray(list) ? list : [];
+      setRecipientsList(normalizedList);
+      setCustomers((prev) =>
+        prev.map((c) =>
+          c.id === customer.id
+            ? { ...c, recipients: normalizedList, recipients_count: normalizedList.length }
+            : c
+        )
+      );
     } catch (err: any) {
       setRecipientError(err?.response?.data?.message || err?.message || 'Gagal memuat daftar penerima barang.');
     } finally {
@@ -127,6 +135,13 @@ export const CustomerCrmScreen: React.FC = () => {
         notes: newRecipientNotes.trim() || undefined,
       });
       setRecipientsList((prev) => [created, ...prev]);
+      setCustomers((prev) =>
+        prev.map((c) => {
+          if (c.id !== recipientTargetCustomer.id) return c;
+          const nextRecipients = [created, ...(Array.isArray(c.recipients) ? c.recipients : [])];
+          return { ...c, recipients: nextRecipients, recipients_count: nextRecipients.length };
+        })
+      );
       setNewRecipientName('');
       setNewRecipientPhone('');
       setNewRecipientNotes('');
@@ -142,6 +157,17 @@ export const CustomerCrmScreen: React.FC = () => {
     try {
       await crmService.deleteRecipient(recipientId, recipientTargetCustomer?.id);
       setRecipientsList((prev) => prev.filter((r) => r.id !== recipientId));
+      if (recipientTargetCustomer) {
+        setCustomers((prev) =>
+          prev.map((c) => {
+            if (c.id !== recipientTargetCustomer.id) return c;
+            const nextRecipients = (Array.isArray(c.recipients) ? c.recipients : []).filter(
+              (r: any) => r.id !== recipientId
+            );
+            return { ...c, recipients: nextRecipients, recipients_count: nextRecipients.length };
+          })
+        );
+      }
     } catch (err: any) {
       setRecipientError(err?.response?.data?.message || err?.message || 'Gagal menghapus penerima barang.');
     }
@@ -383,11 +409,15 @@ export const CustomerCrmScreen: React.FC = () => {
 
   const filtered = customers.filter((c) => {
     const q = search.toLowerCase().trim();
+    const recipientMatch =
+      Array.isArray(c.recipients) &&
+      c.recipients.some((r: any) => (r.name || '').toLowerCase().includes(q));
     const nameMatch =
       !q ||
       (c.name || '').toLowerCase().includes(q) ||
       (c.customer_code || '').toLowerCase().includes(q) ||
-      matchesPhoneQuery(c.phone, search);
+      matchesPhoneQuery(c.phone, search) ||
+      recipientMatch;
     const typeMatch =
       typeFilter === 'all' || typeFilter === 'trashed' || c.customer_type === typeFilter;
     return nameMatch && typeMatch;
@@ -568,8 +598,7 @@ export const CustomerCrmScreen: React.FC = () => {
           />
         ) : (
           <>
-            {/* 3 KPI Summary Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 gap-4">
           <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs flex items-center space-x-4">
             <div className="w-12 h-12 rounded-2xl bg-teal-500/10 text-[#0D9488] flex items-center justify-center font-bold">
               <Users className="w-6 h-6" />
@@ -579,82 +608,21 @@ export const CustomerCrmScreen: React.FC = () => {
               <span className="text-xl font-black text-slate-900 mt-0.5 block tabular-nums">{customers.length} Kontak</span>
             </div>
           </div>
-
-          <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs flex items-center space-x-4">
-            <div className="w-12 h-12 rounded-2xl bg-indigo-500/10 text-indigo-600 flex items-center justify-center font-bold">
-              <Building2 className="w-6 h-6" />
-            </div>
-            <div>
-              <span className="text-[11px] font-black text-slate-400 uppercase tracking-wider block">Pelanggan Reseller</span>
-              <span className="text-xl font-black text-slate-900 mt-0.5 block tabular-nums">{totalB2B} Mitra</span>
-            </div>
-          </div>
-
-          <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs flex items-center space-x-4">
-            <div className="w-12 h-12 rounded-2xl bg-amber-500/10 text-amber-600 flex items-center justify-center font-bold">
-              <CreditCard className="w-6 h-6" />
-            </div>
-            <div>
-              <span className="text-[11px] font-black text-slate-400 uppercase tracking-wider block">Total Plafon Kredit Aktif</span>
-              <span className="text-xl font-black text-slate-900 mt-0.5 block tabular-nums">
-                Rp {totalCreditLimit.toLocaleString('id-ID')}
-              </span>
-            </div>
-          </div>
         </div>
 
         {/* Search & Filter Bar */}
         <div className="bg-white p-4 rounded-3xl border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex bg-slate-100 p-1 rounded-2xl border border-slate-200">
-            <button
-              onClick={() => setTypeFilter('all')}
-              className={`px-3 py-1.5 text-xs font-bold rounded-xl transition-all ${
-                typeFilter === 'all'
-                  ? 'bg-white text-teal-900 shadow-xs font-extrabold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Semua Pelanggan
-            </button>
-            <button
-              onClick={() => setTypeFilter('individual')}
-              className={`px-3 py-1.5 text-xs font-bold rounded-xl transition-all ${
-                typeFilter === 'individual'
-                  ? 'bg-white text-teal-900 shadow-xs font-extrabold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Individu
-            </button>
-            <button
-              onClick={() => setTypeFilter('business')}
-              className={`px-3 py-1.5 text-xs font-bold rounded-xl transition-all ${
-                typeFilter === 'business'
-                  ? 'bg-white text-teal-900 shadow-xs font-extrabold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Reseller
-            </button>
-            <button
-              onClick={() => setTypeFilter('trashed')}
-              className={`px-3 py-1.5 text-xs font-bold rounded-xl transition-all ${
-                typeFilter === 'trashed'
-                  ? 'bg-white text-rose-700 shadow-xs font-extrabold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Terhapus
-            </button>
+          <div className="text-xs font-bold text-slate-600">
+            Menampilkan <span className="text-slate-900 font-black tabular-nums">{filtered.length}</span> pelanggan
           </div>
 
-          <div className="relative sm:w-72">
+          <div className="relative sm:w-80">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari nama, kode pelanggan, atau HP..."
+              placeholder="Cari nama, penerima, kode, atau HP..."
               className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:ring-2 focus:ring-[#0D9488] focus:bg-white outline-none"
             />
           </div>
@@ -677,29 +645,36 @@ export const CustomerCrmScreen: React.FC = () => {
               filtered.map((c) => {
                 const creditVal = getCreditLimit(c);
                 const pointsVal = getLoyaltyPoints(c);
+                const recipients = Array.isArray(c.recipients) ? c.recipients : [];
                 return (
                   <div key={`m-cust-${c.id}`} className="p-3.5 space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <h4 className="text-xs font-extrabold text-slate-900 truncate">{c.name}</h4>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                              c.customer_type === 'business'
-                                ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
-                                : 'bg-slate-100 text-slate-700'
-                            }`}
-                          >
-                            {c.customer_type === 'business' ? 'Reseller' : 'Individu'}
-                          </span>
                         </div>
                         <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
                           {c.phone || '-'} • <span className="font-mono text-[10px]">{c.customer_code}</span>
                         </p>
+                        {recipients.length > 0 && (
+                          <div className="mt-1.5 flex items-center flex-wrap gap-1">
+                            <span className="text-[10px] font-bold text-slate-500">Penerima:</span>
+                            {recipients.slice(0, 2).map((r: any) => (
+                              <span
+                                key={r.id ?? r.name}
+                                className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-[#0F766E] border border-teal-200"
+                              >
+                                {r.name}
+                              </span>
+                            ))}
+                            {recipients.length > 2 && (
+                              <span className="text-[10px] font-bold text-slate-500">
+                                +{recipients.length - 2} lainnya
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-50 text-amber-900 border border-amber-200 shrink-0">
-                        {getTierName(c)}
-                      </span>
                     </div>
 
                     <div className="flex items-center justify-between gap-2 pt-1">
@@ -747,9 +722,8 @@ export const CustomerCrmScreen: React.FC = () => {
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-extrabold uppercase tracking-wider">
                   <th className="py-3.5 px-4">Nama Pelanggan</th>
-                  <th className="py-3.5 px-4">Tipe Akun</th>
+                  <th className="py-3.5 px-4">Nama Penerima</th>
                   <th className="py-3.5 px-4">Kontak & WhatsApp</th>
-                  <th className="py-3.5 px-4 text-center">Tier Member</th>
                   {canCreditLimit && (
                     <th className="py-3.5 px-4 text-right">Plafon Kredit (Tempo)</th>
                   )}
@@ -763,14 +737,14 @@ export const CustomerCrmScreen: React.FC = () => {
               <tbody className="divide-y divide-slate-100">
                 {isLoading && customers.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-10 text-center text-slate-400">
+                    <td colSpan={7} className="py-10 text-center text-slate-400">
                       <Loader2 className="w-6 h-6 mx-auto animate-spin text-[#0D9488] mb-2" />
                       <span>Memuat data pelanggan...</span>
                     </td>
                   </tr>
                 ) : filtered.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-10 text-center text-slate-400">
+                    <td colSpan={7} className="py-10 text-center text-slate-400">
                       Tidak ada data pelanggan yang sesuai.
                     </td>
                   </tr>
@@ -778,6 +752,7 @@ export const CustomerCrmScreen: React.FC = () => {
                   filtered.map((c) => {
                     const creditVal = getCreditLimit(c);
                     const pointsVal = getLoyaltyPoints(c);
+                    const recipients = Array.isArray(c.recipients) ? c.recipients : [];
                     return (
                       <tr key={c.id} className="hover:bg-slate-50/70 transition-colors">
                         <td className="py-3.5 px-4 font-bold text-slate-900">
@@ -792,15 +767,31 @@ export const CustomerCrmScreen: React.FC = () => {
                           )}
                         </td>
                         <td className="py-3.5 px-4">
-                          <span
-                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                              c.customer_type === 'business'
-                                ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
-                                : 'bg-slate-100 text-slate-700'
-                            }`}
-                          >
-                            {c.customer_type === 'business' ? 'Reseller' : 'Individu'}
-                          </span>
+                          {recipients.length === 0 ? (
+                            <span className="text-slate-400">-</span>
+                          ) : (
+                            <div className="flex flex-wrap items-center gap-1 max-w-[220px]">
+                              {recipients.slice(0, 3).map((r: any) => (
+                                <span
+                                  key={r.id ?? r.name}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-teal-50 text-[#0F766E] border border-teal-200"
+                                  title={r.phone ? `${r.name} (${r.phone})` : r.name}
+                                >
+                                  <UserCheck className="w-3 h-3 shrink-0" />
+                                  <span className="truncate max-w-[140px]">{r.name}</span>
+                                </span>
+                              ))}
+                              {recipients.length > 3 && (
+                                <button
+                                  type="button"
+                                  onClick={() => openRecipientsModal(c)}
+                                  className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 hover:bg-teal-50 text-slate-600 hover:text-[#0F766E] border border-slate-200 cursor-pointer transition-colors"
+                                >
+                                  +{recipients.length - 3} lainnya
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3.5 px-4 text-slate-600">
                           <div className="flex items-center space-x-1 font-medium tabular-nums">
@@ -813,12 +804,6 @@ export const CustomerCrmScreen: React.FC = () => {
                               <span>{c.email}</span>
                             </div>
                           )}
-                        </td>
-                        <td className="py-3.5 px-4 text-center">
-                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-50 text-amber-900 border border-amber-200 inline-flex items-center space-x-1">
-                            <Star className="w-3 h-3 text-amber-600 fill-amber-500" />
-                            <span>{getTierName(c)}</span>
-                          </span>
                         </td>
                         {canCreditLimit && (
                           <td className="py-3.5 px-4 text-right font-black text-slate-900 tabular-nums">
@@ -972,64 +957,6 @@ export const CustomerCrmScreen: React.FC = () => {
                   className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-[#0D9488] focus:outline-none"
                 />
               </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Tipe Pelanggan</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setType('individual')}
-                    className={`py-2 text-xs font-bold rounded-xl border transition-all ${
-                      type === 'individual'
-                        ? 'border-[#0D9488] bg-teal-50 text-teal-900 shadow-xs'
-                        : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    Individu
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setType('business');
-                      if (!editingCustomer && creditLimit === 0) {
-                        setCreditLimit(crmSettings.defaultCreditLimit ?? 5000000);
-                        setPaymentTerms(crmSettings.defaultPaymentTerms ?? 14);
-                      }
-                    }}
-                    className={`py-2 text-xs font-bold rounded-xl border transition-all ${
-                      type === 'business'
-                        ? 'border-[#0D9488] bg-teal-50 text-teal-900 shadow-xs'
-                        : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    Reseller
-                  </button>
-                </div>
-              </div>
-
-              {type === 'individual' && (
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Tier Member (Manual / Otomatis via Poin)
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(['Reguler', 'Silver', 'Gold'] as const).map((tOpt) => (
-                      <button
-                        key={tOpt}
-                        type="button"
-                        onClick={() => setTier(tOpt)}
-                        className={`py-2 text-xs font-bold rounded-xl border transition-all cursor-pointer ${
-                          tier === tOpt
-                            ? 'border-[#0D9488] bg-teal-50 text-teal-900 shadow-xs'
-                            : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-                        }`}
-                      >
-                        {tOpt}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
 
               <div className="grid grid-cols-2 gap-3">
                 <div>

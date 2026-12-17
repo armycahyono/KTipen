@@ -115,7 +115,97 @@ class ProductService
             $query->orderBy("products.{$column}", $sortDir);
         }
 
-        return $query->paginate($perPage);
+        $paginator = $query->paginate($perPage);
+        $productIds = $paginator->getCollection()->pluck('id')->all();
+
+        if (!empty($productIds)) {
+            $variantStockRows = DB::connection('operational')
+                ->table('inventory_balances as ib')
+                ->join('product_variants as pv', 'pv.id', '=', 'ib.product_variant_id')
+                ->where('ib.tenant_id', $tenantId)
+                ->where('pv.tenant_id', $tenantId)
+                ->whereIn('pv.product_id', $productIds)
+                ->groupBy('pv.product_id', 'ib.product_variant_id')
+                ->selectRaw('pv.product_id, ib.product_variant_id, COALESCE(SUM(ib.on_hand_qty), 0) as total_stock')
+                ->get();
+
+            $stockByVariant = [];
+            $stockByProduct = [];
+            foreach ($variantStockRows as $row) {
+                $qty = (float) $row->total_stock;
+                $stockByVariant[(int) $row->product_variant_id] = $qty;
+                $stockByProduct[(int) $row->product_id] = ($stockByProduct[(int) $row->product_id] ?? 0.0) + $qty;
+            }
+
+            $variantCostRows = DB::connection('operational')
+                ->table('inventory_cost_balances as icb')
+                ->join('product_variants as pv', 'pv.id', '=', 'icb.product_variant_id')
+                ->where('icb.tenant_id', $tenantId)
+                ->where('pv.tenant_id', $tenantId)
+                ->whereIn('pv.product_id', $productIds)
+                ->groupBy('pv.product_id', 'icb.product_variant_id')
+                ->selectRaw('pv.product_id, icb.product_variant_id, COALESCE(SUM(icb.on_hand_qty), 0) as qty, COALESCE(SUM(icb.total_inventory_value), 0) as val, AVG(icb.average_unit_cost) as avg_unit_cost')
+                ->get();
+
+            $avgCostByVariant = [];
+            $productCostAgg = [];
+            foreach ($variantCostRows as $row) {
+                $qty = (float) $row->qty;
+                $val = (float) $row->val;
+                $varAvg = $qty > 0 ? ($val / $qty) : (float) $row->avg_unit_cost;
+                $avgCostByVariant[(int) $row->product_variant_id] = $varAvg;
+
+                $pid = (int) $row->product_id;
+                if (!isset($productCostAgg[$pid])) {
+                    $productCostAgg[$pid] = ['qty' => 0.0, 'val' => 0.0, 'sum_avg' => 0.0, 'cnt' => 0];
+                }
+                $productCostAgg[$pid]['qty'] += $qty;
+                $productCostAgg[$pid]['val'] += $val;
+                $productCostAgg[$pid]['sum_avg'] += (float) $row->avg_unit_cost;
+                $productCostAgg[$pid]['cnt'] += 1;
+            }
+
+            $paginator->getCollection()->transform(function (Product $p) use ($stockByProduct, $stockByVariant, $productCostAgg, $avgCostByVariant) {
+                $isServiceOrUntracked = $p->product_type === 'service' || !$p->track_inventory;
+                $p->setAttribute(
+                    'total_stock',
+                    $isServiceOrUntracked
+                        ? null
+                        : number_format((float) ($stockByProduct[$p->id] ?? 0), 4, '.', '')
+                );
+
+                $agg = $productCostAgg[$p->id] ?? null;
+                $prodAvgCost = null;
+                if (!$isServiceOrUntracked && $agg !== null) {
+                    $prodAvgCost = $agg['qty'] > 0
+                        ? ($agg['val'] / $agg['qty'])
+                        : ($agg['cnt'] > 0 ? $agg['sum_avg'] / $agg['cnt'] : null);
+                }
+                $p->setAttribute(
+                    'average_cost',
+                    $prodAvgCost !== null ? number_format((float) $prodAvgCost, 4, '.', '') : null
+                );
+
+                foreach ($p->variants as $variant) {
+                    $variant->setAttribute(
+                        'stock',
+                        $isServiceOrUntracked
+                            ? null
+                            : number_format((float) ($stockByVariant[$variant->id] ?? 0), 4, '.', '')
+                    );
+                    $variant->setAttribute(
+                        'average_cost',
+                        $isServiceOrUntracked || !isset($avgCostByVariant[$variant->id])
+                            ? null
+                            : number_format((float) $avgCostByVariant[$variant->id], 4, '.', '')
+                    );
+                }
+
+                return $p;
+            });
+        }
+
+        return $paginator;
     }
 
     public function search(int $tenantId, string $term, array $filters = []): Collection

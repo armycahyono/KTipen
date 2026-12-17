@@ -14,6 +14,8 @@ export interface PosWarehouse {
   code: string;
   name: string;
   is_default: boolean;
+  branch_ids?: number[];
+  default_branch_ids?: number[];
 }
 
 export interface PosPaymentMethod {

@@ -118,38 +118,78 @@ class TenantExperienceController
         }
 
         $validated = $request->validate([
-            'experience_mode' => ['required', 'string', Rule::in(ExperienceConfigurationService::VALID_MODES)],
+            'experience_mode' => ['required_without:business_type', 'nullable', 'string', Rule::in(ExperienceConfigurationService::VALID_MODES)],
+            'business_type' => ['required_without:experience_mode', 'nullable', 'string', Rule::in(ExperienceConfigurationService::VALID_BUSINESS_TYPES)],
         ]);
 
-        $result = $this->experienceService->updateTenantMode(
-            tenantId: $tenantId,
-            mode: $validated['experience_mode'],
-            updatedBy: $user->id
-        );
+        if (!empty($validated['experience_mode'])) {
+            if (!$this->experienceService->isModeAllowedForTenant($tenantId, $validated['experience_mode'])) {
+                return ApiResponse::error(
+                    title: 'Paket Perlu Upgrade',
+                    message: 'Mode pengalaman yang dipilih memerlukan paket langganan yang lebih tinggi.',
+                    statusCode: Response::HTTP_FORBIDDEN,
+                    errorCode: 'ERR_EXPERIENCE_PLAN_UPGRADE_REQUIRED'
+                );
+            }
 
-        if ($result['changed']) {
-            TenantAuditLogger::logInternal(
-                request: $request,
+            $result = $this->experienceService->updateTenantMode(
                 tenantId: $tenantId,
-                module: 'saas',
-                action: 'EXPERIENCE_MODE_UPDATED',
-                description: sprintf(
-                    'Mode pengalaman aplikasi diubah dari %s menjadi %s',
-                    strtoupper($result['previous_mode']),
-                    strtoupper($result['experience_mode'])
-                ),
-                severity: 'important',
-                subjectType: 'tenant_settings',
-                subjectId: $tenantId,
-                oldValues: ['experience_mode' => $result['previous_mode']],
-                newValues: ['experience_mode' => $result['experience_mode']],
-                branchId: $branchId
+                mode: $validated['experience_mode'],
+                updatedBy: $user->id
             );
+
+            if ($result['changed']) {
+                TenantAuditLogger::logInternal(
+                    request: $request,
+                    tenantId: $tenantId,
+                    module: 'saas',
+                    action: 'EXPERIENCE_MODE_UPDATED',
+                    description: sprintf(
+                        'Mode pengalaman aplikasi diubah dari %s menjadi %s',
+                        strtoupper($result['previous_mode']),
+                        strtoupper($result['experience_mode'])
+                    ),
+                    severity: 'important',
+                    subjectType: 'tenant_settings',
+                    subjectId: $tenantId,
+                    oldValues: ['experience_mode' => $result['previous_mode']],
+                    newValues: ['experience_mode' => $result['experience_mode']],
+                    branchId: $branchId
+                );
+            }
+        }
+
+        if (!empty($validated['business_type'])) {
+            $btResult = $this->experienceService->updateTenantBusinessType(
+                tenantId: $tenantId,
+                businessType: $validated['business_type'],
+                updatedBy: $user->id
+            );
+
+            if ($btResult['changed']) {
+                TenantAuditLogger::logInternal(
+                    request: $request,
+                    tenantId: $tenantId,
+                    module: 'saas',
+                    action: 'BUSINESS_TYPE_UPDATED',
+                    description: sprintf(
+                        'Jenis usaha toko diubah dari %s menjadi %s',
+                        strtoupper($btResult['previous_business_type']),
+                        strtoupper($btResult['business_type'])
+                    ),
+                    severity: 'important',
+                    subjectType: 'tenant_settings',
+                    subjectId: $tenantId,
+                    oldValues: ['business_type' => $btResult['previous_business_type']],
+                    newValues: ['business_type' => $btResult['business_type']],
+                    branchId: $branchId
+                );
+            }
         }
 
         $config = $this->experienceService->buildConfiguration($tenantId, $user, $branchId);
 
-        return ApiResponse::success($config, 'Mode pengalaman aplikasi berhasil diperbarui.');
+        return ApiResponse::success($config, 'Pengaturan tampilan dan jenis usaha berhasil diperbarui.');
     }
 
     /**

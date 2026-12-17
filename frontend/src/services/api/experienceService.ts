@@ -2,6 +2,21 @@ import { apiClient } from './apiClient';
 import type { BusinessTab } from '../../App';
 
 export type ExperienceModeCode = 'simple' | 'business' | 'professional';
+export type BusinessTypeCode = 'retail' | 'fnb' | 'fashion' | 'services';
+
+export interface BusinessTypeProfile {
+  code: BusinessTypeCode;
+  name: string;
+  tagline: string;
+  features: {
+    show_tables: boolean;
+    show_dine_in: boolean;
+    show_kitchen: boolean;
+    show_multi_unit: boolean;
+    show_variants: boolean;
+    default_product_type: 'goods' | 'service';
+  };
+}
 
 export interface ExperienceNavItem {
   id: BusinessTab;
@@ -24,6 +39,8 @@ export interface ExperienceModeSummary {
   tagline: string;
   description: string;
   highlights: string[];
+  is_unlocked?: boolean;
+  required_plan?: string;
 }
 
 export interface ExperienceDashboardConfig {
@@ -64,7 +81,11 @@ export interface ExperienceConfiguration {
     id: number;
     name: string;
     slug?: string | null;
+    business_type?: BusinessTypeCode;
   };
+  business_type?: BusinessTypeCode;
+  business_profile?: BusinessTypeProfile;
+  available_business_types?: BusinessTypeProfile[];
   experience: {
     mode: ExperienceModeCode;
     name: string;
@@ -137,6 +158,13 @@ export const experienceService = {
   async updateMode(mode: ExperienceModeCode): Promise<ExperienceConfiguration> {
     const res: any = await apiClient.put('/experience/settings', {
       experience_mode: mode,
+    });
+    return res?.data as ExperienceConfiguration;
+  },
+
+  async updateBusinessType(businessType: BusinessTypeCode): Promise<ExperienceConfiguration> {
+    const res: any = await apiClient.put('/experience/settings', {
+      business_type: businessType,
     });
     return res?.data as ExperienceConfiguration;
   },

@@ -528,6 +528,7 @@ export const StoreSettingsScreen: React.FC = () => {
   const tabs: Array<{ id: SettingsTab; label: string; icon: any }> = useMemo(() => {
     return [
       { id: 'profile', label: 'Identitas Toko', icon: Store },
+      { id: 'experience', label: 'Jenis Usaha & Tampilan', icon: Layers },
       { id: 'branches', label: 'Cabang & Outlet', icon: Building2 },
       { id: 'employees', label: 'Karyawan & Kasir', icon: Users },
       { id: 'payments', label: 'Metode Pembayaran', icon: Wallet },
@@ -1346,30 +1347,10 @@ export const StoreSettingsScreen: React.FC = () => {
                   </h2>
                   <p className="text-xs text-slate-500 mt-1">
                     {isSimpleMode
-                      ? 'Atur apakah kasir boleh menjual saat stok barang habis, serta tampilan meja untuk usaha makan/minum.'
+                      ? 'Atur tampilan meja untuk usaha makan/minum, multi-satuan, serta kebijakan penerima barang.'
                       : 'Kebijakan transaksi resmi toko yang otomatis diterapkan ke semua kasir dan perangkat.'}
                   </p>
                 </div>
-
-                {/* Pengaturan Stok Dasar (POS-05 allow_negative_stock) */}
-                <label className="flex items-center justify-between gap-4 p-4 bg-slate-50 rounded-2xl border border-slate-200/80 cursor-pointer">
-                  <div>
-                    <span className="text-xs font-bold text-slate-800 block">
-                      Izinkan Jual Saat Stok Habis (Stok Minus)
-                    </span>
-                    <span className="text-[11px] text-slate-500 block mt-0.5 leading-relaxed">
-                      Jika aktif, kasir tetap bisa menjual barang meskipun sisa stok di sistem 0. Matikan jika ingin kasir berhenti menjual saat stok habis.
-                    </span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(posSettings.allow_negative_stock)}
-                    onChange={(e) =>
-                      setPosSettings({ ...posSettings, allow_negative_stock: e.target.checked })
-                    }
-                    className="w-5 h-5 rounded text-[#0D9488] shrink-0"
-                  />
-                </label>
 
                 {/* Jenis Usaha & Fitur Meja */}
                 {canFnbTables && (

@@ -9,6 +9,7 @@ use InvalidArgumentException;
 class ExperienceConfigurationService
 {
     public const VALID_MODES = ['simple', 'business', 'professional'];
+    public const VALID_BUSINESS_TYPES = ['retail', 'fnb', 'fashion', 'services'];
 
     public function __construct(
         protected TenantEntitlementService $entitlementService
@@ -65,11 +66,223 @@ class ExperienceConfigurationService
 
         return [
             'experience_mode' => $isDefault ? $defaultMode : $mode,
+            'business_type' => $this->normalizeBusinessType(is_array($decoded) ? ($decoded['business_type'] ?? null) : null),
             'is_default' => $isDefault,
             'version' => is_array($decoded) ? (int) ($decoded['version'] ?? config('experience.version', 1)) : (int) config('experience.version', 1),
             'updated_by' => is_array($decoded) ? ($decoded['updated_by'] ?? null) : null,
             'updated_at' => $row?->updated_at,
         ];
+    }
+
+    public function normalizeBusinessType(?string $raw): string
+    {
+        $val = strtolower(trim((string) $raw));
+        if (in_array($val, self::VALID_BUSINESS_TYPES, true)) {
+            return $val;
+        }
+        return match ($val) {
+            'cafe', 'kafe', 'resto', 'restaurant', 'kuliner', 'food', 'beverage' => 'fnb',
+            'baju', 'pakaian', 'distro', 'butik', 'cosmetic', 'kosmetik', 'apparel' => 'fashion',
+            'service', 'jasa', 'laundry', 'salon', 'barber', 'barbershop', 'bengkel' => 'services',
+            default => 'retail',
+        };
+    }
+
+    public function getBusinessTypePreset(string $type): array
+    {
+        $normalized = $this->normalizeBusinessType($type);
+        $presets = [
+            'retail' => [
+                'code' => 'retail',
+                'name' => 'Toko Retail, Kelontong & Grosir',
+                'tagline' => 'Scan barcode cepat & harga grosir multi-satuan',
+                'features' => [
+                    'show_tables' => false,
+                    'show_dine_in' => false,
+                    'show_kitchen' => false,
+                    'show_multi_unit' => true,
+                    'show_variants' => false,
+                    'default_product_type' => 'goods',
+                ],
+            ],
+            'fnb' => [
+                'code' => 'fnb',
+                'name' => 'Kuliner, Kafe & Restoran',
+                'tagline' => 'Manajemen meja, dine-in/takeaway & pesanan dapur',
+                'features' => [
+                    'show_tables' => true,
+                    'show_dine_in' => true,
+                    'show_kitchen' => true,
+                    'show_multi_unit' => false,
+                    'show_variants' => true,
+                    'default_product_type' => 'goods',
+                ],
+            ],
+            'fashion' => [
+                'code' => 'fashion',
+                'name' => 'Fashion, Sepatu & Kosmetik',
+                'tagline' => 'Varian ukuran & warna dengan stok per varian',
+                'features' => [
+                    'show_tables' => false,
+                    'show_dine_in' => false,
+                    'show_kitchen' => false,
+                    'show_multi_unit' => false,
+                    'show_variants' => true,
+                    'default_product_type' => 'goods',
+                ],
+            ],
+            'services' => [
+                'code' => 'services',
+                'name' => 'Usaha Jasa & Layanan',
+                'tagline' => 'Transaksi layanan jasa tanpa potong stok wajib',
+                'features' => [
+                    'show_tables' => false,
+                    'show_dine_in' => false,
+                    'show_kitchen' => false,
+                    'show_multi_unit' => false,
+                    'show_variants' => false,
+                    'default_product_type' => 'service',
+                ],
+            ],
+        ];
+
+        return $presets[$normalized];
+    }
+
+    public function getAllBusinessTypePresets(): array
+    {
+        return array_values(array_map(
+            fn (string $code) => $this->getBusinessTypePreset($code),
+            self::VALID_BUSINESS_TYPES
+        ));
+    }
+
+    public function getTenantBusinessType(int $tenantId): string
+    {
+        $settingKey = (string) config('experience.setting_key', 'experience_settings');
+        $row = DB::table('tenant_settings')
+            ->where('tenant_id', $tenantId)
+            ->where('setting_key', $settingKey)
+            ->first();
+
+        if ($row && !empty($row->setting_value)) {
+            $decoded = json_decode((string) $row->setting_value, true);
+            if (is_array($decoded) && !empty($decoded['business_type'])) {
+                return $this->normalizeBusinessType((string) $decoded['business_type']);
+            }
+        }
+
+        $storeProfile = DB::table('tenant_settings')
+            ->where('tenant_id', $tenantId)
+            ->where('setting_key', 'store_profile')
+            ->first();
+
+        if ($storeProfile && !empty($storeProfile->setting_value)) {
+            $decodedProfile = json_decode((string) $storeProfile->setting_value, true);
+            if (is_array($decodedProfile) && !empty($decodedProfile['business_type'])) {
+                return $this->normalizeBusinessType((string) $decodedProfile['business_type']);
+            }
+        }
+
+        return 'retail';
+    }
+
+    public function updateTenantBusinessType(int $tenantId, string $businessType, ?int $updatedBy = null): array
+    {
+        $normalized = $this->normalizeBusinessType($businessType);
+        $previous = $this->getTenantBusinessType($tenantId);
+        $settingKey = (string) config('experience.setting_key', 'experience_settings');
+        $now = now();
+
+        $existing = DB::table('tenant_settings')
+            ->where('tenant_id', $tenantId)
+            ->where('setting_key', $settingKey)
+            ->first();
+
+        $decoded = $existing && !empty($existing->setting_value)
+            ? (json_decode((string) $existing->setting_value, true) ?: [])
+            : [];
+
+        $payload = array_merge($decoded, [
+            'experience_mode' => $decoded['experience_mode'] ?? $this->getTenantMode($tenantId),
+            'business_type' => $normalized,
+            'version' => (int) config('experience.version', 1),
+            'updated_by' => $updatedBy,
+            'updated_at' => $now->toIso8601String(),
+        ]);
+
+        if ($existing) {
+            DB::table('tenant_settings')
+                ->where('id', $existing->id)
+                ->update([
+                    'setting_value' => json_encode($payload, JSON_UNESCAPED_UNICODE),
+                    'updated_at' => $now,
+                ]);
+        } else {
+            DB::table('tenant_settings')->insert([
+                'tenant_id' => $tenantId,
+                'setting_key' => $settingKey,
+                'setting_value' => json_encode($payload, JSON_UNESCAPED_UNICODE),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+        }
+
+        $storeProfileRow = DB::table('tenant_settings')
+            ->where('tenant_id', $tenantId)
+            ->where('setting_key', 'store_profile')
+            ->first();
+
+        if ($storeProfileRow && !empty($storeProfileRow->setting_value)) {
+            $profileData = json_decode((string) $storeProfileRow->setting_value, true);
+            if (is_array($profileData)) {
+                $profileData['business_type'] = $normalized;
+                DB::table('tenant_settings')
+                    ->where('id', $storeProfileRow->id)
+                    ->update([
+                        'setting_value' => json_encode($profileData, JSON_UNESCAPED_UNICODE),
+                        'updated_at' => $now,
+                    ]);
+            }
+        }
+
+        return [
+            'previous_business_type' => $previous,
+            'business_type' => $normalized,
+            'changed' => $previous !== $normalized,
+        ];
+    }
+
+    public function getAllowedModesForPlan(?string $planCode, ?string $subscriptionStatus = null): array
+    {
+        $status = strtolower(trim((string) $subscriptionStatus));
+        $code = strtoupper(trim((string) $planCode));
+
+        if ($status === 'trial' || in_array($code, ['PRO', 'ENTERPRISE', 'TRIAL', 'UNLIMITED'], true)) {
+            return ['simple', 'business', 'professional'];
+        }
+
+        if (in_array($code, ['BUSINESS', 'GROWTH'], true)) {
+            return ['simple', 'business'];
+        }
+
+        return ['simple'];
+    }
+
+    public function isModeAllowedForTenant(int $tenantId, string $mode): bool
+    {
+        $normalized = strtolower(trim($mode));
+        if (!in_array($normalized, self::VALID_MODES, true)) {
+            return false;
+        }
+
+        $entitlements = $this->entitlementService->getEffectiveEntitlements($tenantId);
+        $allowed = $this->getAllowedModesForPlan(
+            $entitlements['plan_code'] ?? 'FREE',
+            $entitlements['subscription_status'] ?? null
+        );
+
+        return in_array($normalized, $allowed, true);
     }
 
     /**
@@ -87,25 +300,27 @@ class ExperienceConfigurationService
         $settingKey = (string) config('experience.setting_key', 'experience_settings');
         $now = now();
 
-        $payload = [
-            'experience_mode' => $normalized,
-            'version' => (int) config('experience.version', 1),
-            'updated_by' => $updatedBy,
-            'updated_at' => $now->toIso8601String(),
-        ];
-
         $existing = DB::table('tenant_settings')
             ->where('tenant_id', $tenantId)
             ->where('setting_key', $settingKey)
             ->first();
+
+        $decodedExisting = $existing && !empty($existing->setting_value)
+            ? (json_decode((string) $existing->setting_value, true) ?: [])
+            : [];
+
+        $payload = array_merge($decodedExisting, [
+            'experience_mode' => $normalized,
+            'version' => (int) config('experience.version', 1),
+            'updated_by' => $updatedBy,
+            'updated_at' => $now->toIso8601String(),
+        ]);
 
         if ($existing) {
             DB::table('tenant_settings')
                 ->where('id', $existing->id)
                 ->update([
                     'setting_value' => json_encode($payload, JSON_UNESCAPED_UNICODE),
-                    'setting_type' => 'json',
-                    'is_encrypted' => false,
                     'updated_at' => $now,
                 ]);
         } else {
@@ -113,8 +328,6 @@ class ExperienceConfigurationService
                 'tenant_id' => $tenantId,
                 'setting_key' => $settingKey,
                 'setting_value' => json_encode($payload, JSON_UNESCAPED_UNICODE),
-                'setting_type' => 'json',
-                'is_encrypted' => false,
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
@@ -139,7 +352,7 @@ class ExperienceConfigurationService
             return 'super_admin';
         }
 
-        $isTenantOwner = DB::table('tenants')
+        $isTenantOwner = DB::connection('platform')->table('tenants')
             ->where('id', $tenantId)
             ->where('owner_user_id', $user->id)
             ->exists();
@@ -201,7 +414,7 @@ class ExperienceConfigurationService
             return true;
         }
 
-        $isTenantOwner = DB::table('tenants')
+        $isTenantOwner = DB::connection('platform')->table('tenants')
             ->where('id', $tenantId)
             ->where('owner_user_id', $user->id)
             ->exists();
@@ -424,6 +637,16 @@ class ExperienceConfigurationService
             return true;
         }));
 
+        $allowedModes = $this->getAllowedModesForPlan(
+            $entitlements['plan_code'] ?? 'FREE',
+            $entitlements['subscription_status'] ?? null
+        );
+        $requiredPlanMap = [
+            'simple' => 'FREE',
+            'business' => 'BUSINESS',
+            'professional' => 'PRO',
+        ];
+
         $availableModes = [];
         foreach (self::VALID_MODES as $code) {
             if (!isset($modesConfig[$code])) {
@@ -436,17 +659,26 @@ class ExperienceConfigurationService
                 'tagline' => $m['tagline'] ?? '',
                 'description' => $m['description'] ?? '',
                 'highlights' => $m['highlights'] ?? [],
+                'is_unlocked' => in_array($code, $allowedModes, true),
+                'required_plan' => $requiredPlanMap[$code] ?? 'FREE',
             ];
         }
 
-        $tenant = DB::table('tenants')->where('id', $tenantId)->select('id', 'name', 'slug')->first();
+        $businessType = $this->getTenantBusinessType($tenantId);
+        $businessProfile = $this->getBusinessTypePreset($businessType);
+
+        $tenant = DB::connection('platform')->table('tenants')->where('id', $tenantId)->select('id', 'name', 'slug')->first();
 
         return [
             'tenant' => [
                 'id' => $tenantId,
                 'name' => $tenant?->name ?? 'SalamPOS Store',
                 'slug' => $tenant?->slug ?? null,
+                'business_type' => $businessType,
             ],
+            'business_type' => $businessType,
+            'business_profile' => $businessProfile,
+            'available_business_types' => $this->getAllBusinessTypePresets(),
             'experience' => [
                 'mode' => $profile['code'],
                 'name' => $profile['name'],
@@ -618,8 +850,6 @@ class ExperienceConfigurationService
 
         $payload = [
             'setting_value' => json_encode($merged, JSON_UNESCAPED_UNICODE),
-            'setting_type' => 'json',
-            'is_encrypted' => false,
             'updated_at' => $now,
         ];
 

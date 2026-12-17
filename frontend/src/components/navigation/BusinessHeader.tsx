@@ -485,16 +485,16 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
   );
 
   const historyButton = onSelectTab &&
-    canAccessBusinessTab(userRole, 'sales_history') &&
-    isNavTabAllowed('sales_history', 'pos.sales_history') && (
+    canAccessBusinessTab(userRole, 'sales_history') && (
     <button
       type="button"
       onClick={() => onSelectTab('sales_history')}
-      className="w-9 h-9 bg-white/10 hover:bg-white/20 border border-white/15 rounded-xl text-white hidden md:flex items-center justify-center transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer shrink-0"
-      title="Buka Riwayat Transaksi"
+      className="h-9 px-2.5 bg-white/10 hover:bg-white/20 border border-white/15 rounded-xl text-white flex items-center justify-center gap-1.5 transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer shrink-0 text-xs font-semibold"
+      title="Buka Riwayat Transaksi & Menu Lainnya"
       aria-label="Buka Riwayat Transaksi"
     >
-      <History className="w-4 h-4 text-teal-200" />
+      <History className="w-4 h-4 text-teal-200 shrink-0" />
+      <span className="hidden sm:inline">Riwayat</span>
     </button>
   );
 
@@ -883,7 +883,7 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
   );
 
   return (
-    <div className="px-0 sm:px-3 pt-0 sm:pt-2.5 shrink-0 z-30">
+    <div className={isPosScreen ? 'px-0 sm:px-3 pt-0 sm:pt-2.5 shrink-0 z-30' : 'px-0 sm:px-3 pt-0 sm:pt-2.5 shrink-0 z-30'}>
       <header className="bg-gradient-to-r from-[#115E59] via-[#0F766E] to-[#115E59] text-white rounded-none sm:rounded-2xl shadow-md sm:shadow-lg shadow-teal-950/15 border-b sm:border border-teal-400/20 select-none animate-fade-in transition-all duration-300 pt-[env(safe-area-inset-top,0px)] sm:pt-0">
         <div className="w-full px-3 sm:px-5">
           {isPosScreen ? (
@@ -891,16 +891,13 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
               {/* Kiri (POS): Logo, Nama Toko & Cabang */}
               <div className="flex-1 min-w-0">{brandAndBranchBlock}</div>
 
-              {/* Kanan (POS): Mobile menampilkan kontrol esensial (Order, Shift, Profil); Tablet/Desktop penuh */}
+              {/* Kanan (POS): Tanpa Dashboard, Jam, dan Mode Malam */}
               <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                {dashboardButton}
                 {historyButton}
                 {shiftButton}
                 {fullscreenButton}
                 {signalBadge}
                 <div className="hidden sm:block">{notifBellBlock}</div>
-                {clockWidget}
-                {darkModeButton}
                 {platformConsoleButton}
                 {profileMenuBlock}
               </div>

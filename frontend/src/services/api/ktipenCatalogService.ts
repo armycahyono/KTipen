@@ -45,6 +45,8 @@ export interface CatalogVariant {
   cost_price: string;
   min_stock_qty: string;
   is_active: boolean;
+  stock?: string | null;
+  average_cost?: string | null;
   barcodes?: CatalogBarcode[];
 }
 
@@ -73,6 +75,8 @@ export interface CatalogProduct {
   image_path: string | null;
   track_inventory: boolean;
   is_active: boolean;
+  total_stock?: string | null;
+  average_cost?: string | null;
   variants?: CatalogVariant[];
   unit_conversions?: CatalogUnitConversion[];
   created_at?: string;

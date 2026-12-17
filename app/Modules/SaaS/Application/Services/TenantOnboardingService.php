@@ -27,7 +27,7 @@ class TenantOnboardingService
             $rawPhone = isset($data['phone']) ? trim((string) $data['phone']) : '';
             $normalizedPhone = $rawPhone !== '' ? (PhoneNumber::normalizeE164($rawPhone) ?? $rawPhone) : null;
             $storeName = trim((string) $data['store_name']);
-            $businessType = (string) ($data['business_type'] ?? 'retail');
+            $businessType = $this->experienceService->normalizeBusinessType((string) ($data['business_type'] ?? 'retail'));
             $city = trim((string) ($data['city'] ?? ''));
             $rawExperienceMode = isset($data['experience_mode']) ? strtolower(trim((string) $data['experience_mode'])) : '';
             $experienceMode = $rawExperienceMode !== '' ? $rawExperienceMode : 'simple';
@@ -381,8 +381,9 @@ class TenantOnboardingService
                 'updated_at' => now(),
             ]);
 
-            // Simpan Experience Mode awal dalam transaksi database yang sama (default: simple untuk tenant baru)
+            // Simpan Experience Mode & Jenis Usaha awal dalam transaksi database yang sama
             $this->experienceService->updateTenantMode($tenantId, $experienceMode, $owner->id);
+            $this->experienceService->updateTenantBusinessType($tenantId, $businessType, $owner->id);
 
             // Kanal POS & Webstore + Program Loyalty + COA SAK EMKM
             DB::table('sales_channels')->insert([

@@ -464,17 +464,23 @@ export const InventoryScreen: React.FC = () => {
         </div>
       )}
 
+      <div className="mb-3 px-3.5 py-2.5 rounded-xl bg-teal-50/70 border border-teal-200 text-[12px] text-teal-900 flex items-center justify-between gap-2">
+        <span>
+          <strong>Panduan UMKM:</strong> Kulakan dari supplier? Catat lewat menu <strong>Pembelian</strong> agar stok & modal otomatis masuk. Menu di bawah ini untuk cek saldo, koreksi rusak/hilang, transfer antar gudang, atau hitung fisik.
+        </span>
+      </div>
+
       {/* Scrollable Compact Tabs */}
       <div className="flex gap-1.5 overflow-x-auto pb-1 mb-4">
         {(
           [
             { key: 'balances', label: 'Stok Produk', icon: Package },
-            { key: 'ledger', label: 'Kartu Stok', icon: History },
+            { key: 'ledger', label: 'Riwayat Stok', icon: History },
             { key: 'stock_in', label: 'Stok Masuk', icon: ArrowDownLeft },
             { key: 'stock_out', label: 'Stok Keluar', icon: ArrowUpRight },
-            { key: 'transfers', label: 'Transfer', icon: ArrowLeftRight },
+            { key: 'transfers', label: 'Transfer Gudang', icon: ArrowLeftRight },
             { key: 'adjustments', label: 'Penyesuaian', icon: Sliders },
-            { key: 'opname', label: 'Stock Opname', icon: ClipboardCheck },
+            { key: 'opname', label: 'Hitung Fisik', icon: ClipboardCheck },
             { key: 'minimum', label: 'Stok Minimum', icon: AlertTriangle },
           ] as const
         ).map((t) => {

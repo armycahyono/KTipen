@@ -92,6 +92,22 @@ class PosCheckoutService
                 ->orderBy('id')
                 ->get(['id', 'code', 'name', 'is_default']);
 
+        if ($warehouses->isNotEmpty()) {
+            $bwRows = DB::connection('operational')
+                ->table('branch_warehouse')
+                ->where('tenant_id', $tenantId)
+                ->whereIn('warehouse_id', $warehouses->pluck('id')->all())
+                ->where('status', 'active')
+                ->get(['branch_id', 'warehouse_id', 'is_default']);
+
+            $warehouses = $warehouses->map(function ($w) use ($bwRows) {
+                $links = $bwRows->where('warehouse_id', $w->id);
+                $w->setAttribute('branch_ids', $links->pluck('branch_id')->map(fn ($id) => (int) $id)->values()->all());
+                $w->setAttribute('default_branch_ids', $links->where('is_default', true)->pluck('branch_id')->map(fn ($id) => (int) $id)->values()->all());
+                return $w;
+            });
+        }
+
         $activeShift = $this->shiftService->activeShift($tenantId, $userId);
         $paymentMethods = $this->ensureDefaultPaymentMethods($tenantId);
 

@@ -398,10 +398,10 @@ export const NewTenantOnboardingModal: React.FC<NewTenantOnboardingModalProps> =
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {[
-                    { id: 'retail', label: 'Retail / Minimarket', desc: 'Scan barcode cepat, harga bertingkat' },
-                    { id: 'fnb', label: 'F&B / Kafe & Resto', desc: 'Dapur, pesanan meja, pajak PB1' },
-                    { id: 'pharmacy', label: 'Apotek & Farmasi', desc: 'Batch kadaluarsa, resep obat' },
-                    { id: 'wholesale', label: 'Grosir / Sembako', desc: 'Satuan karton/dus, tempo pelanggan' },
+                    { id: 'retail', label: 'Toko Retail, Kelontong & Grosir', desc: 'Scan barcode cepat & harga grosir multi-satuan' },
+                    { id: 'fnb', label: 'Kuliner, Kafe & Restoran', desc: 'Manajemen meja, dine-in/takeaway & pesanan dapur' },
+                    { id: 'fashion', label: 'Fashion, Sepatu & Kosmetik', desc: 'Varian ukuran & warna dengan stok per varian' },
+                    { id: 'services', label: 'Usaha Jasa & Layanan', desc: 'Transaksi layanan jasa tanpa potong stok wajib' },
                   ].map((cat) => (
                     <button
                       key={cat.id}

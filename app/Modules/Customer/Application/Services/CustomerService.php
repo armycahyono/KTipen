@@ -19,7 +19,11 @@ class CustomerService
         $query = Customer::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->whereNull('deleted_at')
-            ->withCount('recipients');
+            ->withCount('recipients')
+            ->with(['recipients' => fn ($q) => $q
+                ->orderByDesc('is_default')
+                ->orderBy('name')
+                ->select(['id', 'customer_id', 'name', 'phone', 'notes', 'is_default'])]);
 
         if ($onlyActive !== null) {
             $query->where('is_active', $onlyActive);
@@ -30,7 +34,8 @@ class CustomerService
             $query->where(function ($q) use ($term) {
                 $q->where('name', 'like', $term)
                     ->orWhere('phone', 'like', $term)
-                    ->orWhere('customer_code', 'like', $term);
+                    ->orWhere('customer_code', 'like', $term)
+                    ->orWhereHas('recipients', fn ($rq) => $rq->where('name', 'like', $term));
             });
         }
 
@@ -50,6 +55,10 @@ class CustomerService
                     ->orWhere('phone', 'like', $term)
                     ->orWhere('customer_code', 'like', $term);
             })
+            ->with(['recipients' => fn ($q) => $q
+                ->orderByDesc('is_default')
+                ->orderBy('name')
+                ->select(['id', 'customer_id', 'name', 'phone', 'notes', 'is_default'])])
             ->orderBy('name')
             ->limit($limit)
             ->get(['id', 'customer_code', 'name', 'phone', 'address']);

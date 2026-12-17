@@ -1,9 +1,11 @@
 import { create } from 'zustand';
-import type {
-  ExperienceConfiguration,
-  ExperienceModeCode,
-  UpdateUserPreferencesPayload,
-  UserPreferences,
+import {
+  experienceService,
+  type BusinessTypeCode,
+  type ExperienceConfiguration,
+  type ExperienceModeCode,
+  type UpdateUserPreferencesPayload,
+  type UserPreferences,
 } from '../services/api/experienceService';
 import { usePosStore } from './usePosStore';
 
@@ -50,8 +52,22 @@ function buildLocalConfig(prefs: UserPreferences): ExperienceConfiguration {
     hidden_by_mode: [],
     mobile_primary_tabs: ['dashboard', 'catalog', 'reports'],
     features: {},
+    business_type: 'retail',
+    business_profile: {
+      code: 'retail',
+      name: 'Toko Retail, Kelontong & Grosir',
+      tagline: 'Scan barcode cepat & harga grosir multi-satuan',
+      features: {
+        show_tables: false,
+        show_dine_in: false,
+        show_kitchen: false,
+        show_multi_unit: true,
+        show_variants: false,
+        default_product_type: 'goods',
+      },
+    },
     user_preferences: prefs,
-    tenant: { id: 0, name: 'KTipen Store' },
+    tenant: { id: 0, name: 'KTipen Store', business_type: 'retail' },
   } as unknown as ExperienceConfiguration;
 }
 
@@ -96,6 +112,7 @@ interface ExperienceState {
   fetchConfiguration: () => Promise<ExperienceConfiguration | null>;
   resyncOnFeatureDenied: () => Promise<ExperienceConfiguration | null>;
   updateMode: (mode: ExperienceModeCode) => Promise<ExperienceConfiguration>;
+  updateBusinessType: (businessType: BusinessTypeCode) => Promise<ExperienceConfiguration>;
   updatePreferences: (payload: UpdateUserPreferencesPayload) => Promise<ExperienceConfiguration>;
   resetPreferences: () => Promise<ExperienceConfiguration>;
   hasFeature: (featureKey: string) => boolean;
@@ -109,21 +126,47 @@ export const useExperienceStore = create<ExperienceState>((set, get) => ({
   error: null,
 
   fetchConfiguration: async () => {
+    set({ isLoading: true, error: null });
     const prefs = loadLocalPrefs();
-    applyUserPreferencesToDom(prefs);
-    const cfg = buildLocalConfig(prefs);
-    set({ config: cfg, isLoading: false, error: null });
-    return cfg;
+    try {
+      const cfg = await experienceService.getConfiguration();
+      applyUserPreferencesToDom(cfg.user_preferences ?? prefs);
+      set({ config: cfg, isLoading: false, error: null });
+      return cfg;
+    } catch {
+      applyUserPreferencesToDom(prefs);
+      const cfg = buildLocalConfig(prefs);
+      set({ config: cfg, isLoading: false, error: null });
+      return cfg;
+    }
   },
 
   resyncOnFeatureDenied: async () => {
-    return get().config;
+    return get().fetchConfiguration();
   },
 
-  updateMode: async (_mode: ExperienceModeCode) => {
-    const cfg = get().config ?? buildLocalConfig(loadLocalPrefs());
-    set({ config: cfg, isUpdating: false, error: null });
-    return cfg;
+  updateMode: async (mode: ExperienceModeCode) => {
+    set({ isUpdating: true, error: null });
+    try {
+      const cfg = await experienceService.updateMode(mode);
+      set({ config: cfg, isUpdating: false, error: null });
+      return cfg;
+    } catch (err: any) {
+      set({ isUpdating: false, error: err?.response?.data?.message || err?.message || 'Gagal mengubah mode.' });
+      throw err;
+    }
+  },
+
+  updateBusinessType: async (businessType: BusinessTypeCode) => {
+    set({ isUpdating: true, error: null });
+    try {
+      const cfg = await experienceService.updateBusinessType(businessType);
+      set({ config: cfg, isUpdating: false, error: null });
+      return cfg;
+    } catch (err: any) {
+      set({ isUpdating: false, error: err?.response?.data?.message || err?.message || 'Gagal mengubah jenis usaha.' });
+      throw err;
+    }
   },
 
   updatePreferences: async (payload: UpdateUserPreferencesPayload) => {
